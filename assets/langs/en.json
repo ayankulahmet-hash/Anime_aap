@@ -1,0 +1,39 @@
+{
+  "nav_home": "Home",
+  "nav_saved": "Saved",
+  "nav_search": "Search",
+  "nav_notifications": "Notifications",
+  "nav_profile": "Profile",
+
+  "btn_watch": "Watch",
+  "btn_watch_ep_1": "Watch Episode 1",
+  "btn_save": "Save",
+  "btn_saved": "Saved",
+  "btn_more": "More",
+
+  "title_popular_now": "Popular Now",
+  "title_top_rated": "Top Rated",
+  "title_continue_watching": "Continue Watching",
+  "title_episodes": "Episodes",
+  "title_season": "season",
+
+  "menu_media_activity": "MEDIA & ACTIVITY",
+  "menu_settings_interface": "SETTINGS & INTERFACE",
+  "menu_language": "App Language",
+  "menu_language_sub": "Menu & subtitles",
+  "menu_video_quality": "Video Quality",
+  "menu_dark_mode": "Dark Theme",
+  "menu_notifications": "Notifications",
+  "menu_watch_history": "Watch History",
+  "menu_downloads": "Offline Downloads",
+  "menu_saved_anime": "Saved Anime",
+
+  "lang_sheet_title": "Select Language",
+  "lang_sheet_subtitle": "Switch application interface language",
+  "lang_kk": "Қазақша (Kazakh)",
+  "lang_ru": "Русский (Russian)",
+  "lang_en": "English (English)",
+
+  "search_placeholder": "Search anime, character, or genre…",
+  "search_suggestions": "Suggestions"
+}

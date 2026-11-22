@@ -1,0 +1,39 @@
+{
+  "nav_home": "Главная",
+  "nav_saved": "Закладки",
+  "nav_search": "Поиск",
+  "nav_notifications": "Уведомления",
+  "nav_profile": "Профиль",
+
+  "btn_watch": "Смотреть",
+  "btn_watch_ep_1": "Смотреть 1-ю серию",
+  "btn_save": "Сохранить",
+  "btn_saved": "Сохранено",
+  "btn_more": "Подробнее",
+
+  "title_popular_now": "Популярно сейчас",
+  "title_top_rated": "Топ рейтинга",
+  "title_continue_watching": "Продолжить просмотр",
+  "title_episodes": "Серии",
+  "title_season": "сезон",
+
+  "menu_media_activity": "МЕДИА И АКТИВНОСТЬ",
+  "menu_settings_interface": "НАСТРОЙКИ И ИНТЕРФЕЙС",
+  "menu_language": "Язык приложения",
+  "menu_language_sub": "Меню и субтитры",
+  "menu_video_quality": "Качество видео",
+  "menu_dark_mode": "Темная тема",
+  "menu_notifications": "Уведомления",
+  "menu_watch_history": "История просмотров",
+  "menu_downloads": "Офлайн загрузки",
+  "menu_saved_anime": "Сохранённые аниме",
+
+  "lang_sheet_title": "Выберите язык",
+  "lang_sheet_subtitle": "Переключить язык интерфейса приложения",
+  "lang_kk": "Қазақша (Казахский)",
+  "lang_ru": "Русский (Русский язык)",
+  "lang_en": "English (Английский)",
+
+  "search_placeholder": "Поиск аниме, персонажа или жанра…",
+  "search_suggestions": "Подсказки"
+}

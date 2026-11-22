@@ -1,0 +1,46 @@
+name: arigato
+description: "あrigato — минималистік аниме көру қосымшасы."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  http: ^1.2.2
+  google_fonts: ^6.2.1
+  flutter_animate: ^4.5.2
+  flutter_svg: ^2.0.10+1
+  video_player: ^2.9.2
+  chewie: ^1.8.5
+  cached_network_image: ^4.0.6
+  wakelock_plus: ^1.2.8
+  flutter_secure_storage: ^11.2.0
+  crypto: ^3.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+dependency_overrides:
+  path_provider_android: 2.2.15
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+    - assets/icons/A_notch/
+    - assets/langs/
+
+# Іске қосу иконкасы: `dart run flutter_launcher_icons`
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: false
+  image_path: "assets/images/app_icon.png"
+  min_sdk_android: 21

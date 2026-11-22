@@ -1,0 +1,23 @@
+{
+  "name": "arigato-backend",
+  "version": "2.0.0",
+  "description": "Arigato Play scalable Node.js + Express REST API & Super Admin Dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": [
+    "express",
+    "rest-api",
+    "anime",
+    "arigato",
+    "admin"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^18.0.10",
+    "express": "^4.21.2"
+  }
+}

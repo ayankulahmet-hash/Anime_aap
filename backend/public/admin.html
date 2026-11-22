@@ -1,0 +1,1862 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Arigato Play — Super Admin Panel</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #000000;
+      --surface: #0b0b0f;
+      --card: #121218;
+      --elevated: #1a1a22;
+      --border: #262632;
+      --text: #ffffff;
+      --muted: #9b9ba8;
+      --accent: #910029;
+      --accent-bright: #c9184a;
+      --accent-soft: #ff5c8a;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ff3b30;
+      --info: #38bdf8;
+      --radius: 16px;
+      --font-sans: "Inter", "Lato", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent-soft);
+      outline-offset: 2px;
+    }
+
+    /* Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), #520017);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      font-weight: 800;
+      color: #ffffff;
+      box-shadow: 0 0 24px rgba(145, 0, 41, 0.55);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .role-pill {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(145, 0, 41, 0.28);
+      border: 1px solid rgba(255, 92, 138, 0.35);
+      color: var(--accent-soft);
+    }
+
+    .brand-sub {
+      margin: 2px 0 0;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 10px var(--success);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--elevated);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+    }
+
+    .btn:hover {
+      background: #23232e;
+      border-color: #363646;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent-bright);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: #ad0031;
+      border-color: var(--accent-soft);
+    }
+
+    .btn-danger {
+      background: rgba(255, 59, 48, 0.14);
+      border-color: rgba(255, 59, 48, 0.45);
+      color: #ff6b63;
+      min-height: 36px;
+      padding: 0 12px;
+      font-size: 0.8rem;
+    }
+
+    .btn-danger:hover {
+      background: rgba(255, 59, 48, 0.25);
+    }
+
+    .btn-success {
+      background: rgba(34, 197, 94, 0.14);
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #4ade80;
+      min-height: 36px;
+      padding: 0 12px;
+      font-size: 0.8rem;
+    }
+
+    .btn-success:hover {
+      background: rgba(34, 197, 94, 0.24);
+    }
+
+    .btn-sm {
+      min-height: 36px;
+      padding: 0 12px;
+      font-size: 0.8rem;
+    }
+
+    /* Nav tabs */
+    .quick-nav {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 0 24px 12px;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+
+    .nav-pill {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .nav-pill:hover {
+      color: var(--text);
+      background: var(--card);
+      border-color: var(--border);
+    }
+
+    /* Main container */
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* Status toast banner */
+    #status-region {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 60;
+      max-width: min(420px, calc(100vw - 32px));
+    }
+
+    .toast {
+      background: var(--elevated);
+      border: 1px solid var(--accent-bright);
+      border-left: 4px solid var(--accent-soft);
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 12px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+      font-size: 0.875rem;
+      font-weight: 500;
+      margin-top: 8px;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: linear-gradient(180deg, rgba(145, 0, 41, 0.08) 0%, var(--card) 52%);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .kpi-value {
+      font-size: 1.85rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .kpi-sub strong {
+      color: var(--accent-soft);
+      font-weight: 700;
+    }
+
+    /* Cards & Grid Layouts */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+      gap: 20px;
+    }
+
+    .grid-equal {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    @media (max-width: 1024px) {
+      .grid-2, .grid-equal {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-sub {
+      margin: 2px 0 0;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      gap: 4px;
+    }
+
+    .segmented button {
+      min-height: 34px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    /* Charts */
+    .chart-box {
+      width: 100%;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+
+    .chart-svg {
+      width: 100%;
+      min-width: 560px;
+      height: 240px;
+      display: block;
+    }
+
+    .bar-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.84rem;
+      font-weight: 600;
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 9px;
+      border-radius: 999px;
+      background: var(--elevated);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-soft));
+      transition: width 0.35s ease;
+    }
+
+    .lang-pills {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .lang-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .lang-code {
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--accent-soft);
+      text-transform: uppercase;
+    }
+
+    .lang-pct {
+      font-size: 1.35rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lang-count {
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    /* Ranked media list */
+    .rank-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rank-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .rank-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--elevated);
+      display: grid;
+      place-items: center;
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .rank-item:nth-child(1) .rank-num {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .rank-poster {
+      width: 40px;
+      height: 54px;
+      border-radius: 8px;
+      object-fit: cover;
+      background: var(--elevated);
+      flex-shrink: 0;
+    }
+
+    .rank-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .rank-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .rank-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .rank-metric {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--accent-soft);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Responsive Table (modern-web-guidance compliant) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(520px, 75vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.86rem;
+    }
+
+    caption {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--elevated);
+    }
+
+    th, td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    th {
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--surface);
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    tbody tr:hover td,
+    tbody tr:hover th {
+      background: rgba(255, 255, 255, 0.025);
+    }
+
+    @container (width < 680px) {
+      .responsive-table,
+      .responsive-table thead,
+      .responsive-table tbody,
+      .responsive-table tr,
+      .responsive-table th,
+      .responsive-table td {
+        display: block;
+      }
+
+      .responsive-table thead {
+        display: none;
+      }
+
+      .responsive-table tr {
+        margin: 10px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--card);
+        overflow: hidden;
+      }
+
+      .responsive-table tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--elevated);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .responsive-table td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      }
+
+      .responsive-table td::before {
+        content: attr(data-label);
+        font-size: 0.74rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--muted);
+        flex-shrink: 0;
+      }
+    }
+
+    /* User avatar & badges */
+    .user-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 180px;
+    }
+
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.85rem;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .badge-google {
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+    }
+
+    .badge-email {
+      background: rgba(168, 85, 247, 0.14);
+      border: 1px solid rgba(168, 85, 247, 0.35);
+      color: #d8b4fe;
+    }
+
+    .badge-active {
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #4ade80;
+    }
+
+    .badge-banned {
+      background: rgba(255, 59, 48, 0.18);
+      border: 1px solid rgba(255, 59, 48, 0.45);
+      color: #ff6b63;
+    }
+
+    .badge-new {
+      background: rgba(145, 0, 41, 0.25);
+      border: 1px solid rgba(255, 92, 138, 0.45);
+      color: var(--accent-soft);
+    }
+
+    /* Search & Forms */
+    .filter-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    search {
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 560px) {
+      .field-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    label {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    input, select, textarea {
+      width: 100%;
+      font: inherit;
+      font-size: max(1rem, 0.92rem);
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    textarea {
+      min-height: 92px;
+      resize: vertical;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent-soft);
+    }
+
+    .notif-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 320px;
+      overflow-y: auto;
+    }
+
+    .notif-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .notif-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      margin: 0 0 4px;
+    }
+
+    .notif-msg {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    .empty-msg {
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">あ</div>
+        <div>
+          <h1>Arigato Play <span class="role-pill">Super Admin</span></h1>
+          <p class="brand-sub">1000+ клиенттік масштабқа арналған нақты уақыттағы басқару орталығы</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="live-badge" id="sync-badge">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="last-updated-text">Жүктелуде...</span>
+        </div>
+        <button type="button" class="btn" id="refresh-btn">Жаңарту</button>
+      </div>
+    </div>
+
+    <nav class="quick-nav" aria-label="Бөлімдер">
+      <a class="nav-pill" href="#sec-overview">Жалпы статистика</a>
+      <a class="nav-pill" href="#sec-traffic">Трафик &amp; Озвучка</a>
+      <a class="nav-pill" href="#sec-rankings">ТОП Анимелер</a>
+      <a class="nav-pill" href="#sec-users">Қолданушылар &amp; Ban</a>
+      <a class="nav-pill" href="#sec-content">Жаңа аниме &amp; Хабарлама</a>
+      <a class="nav-pill" href="#sec-dubs">Озвучка қосу</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 1. KPI OVERVIEW -->
+    <section id="sec-overview" aria-labelledby="kpi-heading">
+      <h2 id="kpi-heading" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;">Жалпы көрсеткіштер</h2>
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">Барлық қолданушы</span>
+          <span class="kpi-value" id="kpi-total-users">0</span>
+          <span class="kpi-sub" id="kpi-auth-split">Google: 0 • Email: 0</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Күнделікті белсенді (DAU)</span>
+          <span class="kpi-value" id="kpi-dau">0</span>
+          <span class="kpi-sub">Бүгінгі бірегей кірулер</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Айлық белсенді (MAU)</span>
+          <span class="kpi-value" id="kpi-mau">0</span>
+          <span class="kpi-sub">Соңғы 30 күн аудиториясы</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Бұғатталғандар (Ban)</span>
+          <span class="kpi-value" id="kpi-banned">0</span>
+          <span class="kpi-sub">403 Forbidden шектеуі</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Қаралым / Сақталғандар</span>
+          <span class="kpi-value" id="kpi-views-bookmarks">0</span>
+          <span class="kpi-sub" id="kpi-bookmarks-sub">Сақталғандар: 0</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Каталог / Хабарлама</span>
+          <span class="kpi-value" id="kpi-catalog">0</span>
+          <span class="kpi-sub" id="kpi-notif-sub">Қоңырау хабарламалары: 0</span>
+        </article>
+      </div>
+    </section>
+
+    <!-- 2. TRAFFIC & LANGUAGE/VOICEOVER ANALYTICS -->
+    <section id="sec-traffic" class="grid-2">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Кіріп-шығу трафик графигі</h2>
+            <p class="panel-sub" id="traffic-chart-subtitle">Жылдық айлар бойынша трафик және белсенді қолданушылар</p>
+          </div>
+          <div class="segmented" role="group" aria-label="График кезеңі">
+            <button type="button" id="btn-chart-yearly" aria-pressed="true">Жылдық (12 ай)</button>
+            <button type="button" id="btn-chart-daily" aria-pressed="false">Күнделікті (14 күн)</button>
+          </div>
+        </div>
+        <div class="chart-box" tabindex="0" role="region" aria-label="Трафик графигі">
+          <svg id="traffic-svg" class="chart-svg" viewBox="0 0 760 240" preserveAspectRatio="none" role="img" aria-label="Айлық және күнделікті трафик бағанды графигі"></svg>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Озвучка және Тіл (kk / ru / en)</h2>
+            <p class="panel-sub">Ойнатқыш пен қосымшада ең көп таңдалатын тіл мен дыбыстама</p>
+          </div>
+        </div>
+        <div class="lang-pills" id="lang-pills"></div>
+        <div id="voiceover-bars" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </article>
+    </section>
+
+    <!-- 3. TOP ANIME VIEWED & BOOKMARKED -->
+    <section id="sec-rankings" class="grid-equal">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">ТОП Анимелер (Қаралым бойынша)</h2>
+            <p class="panel-sub">Ең көп қаралған және көру тарихында белсенді релиздер</p>
+          </div>
+        </div>
+        <div id="top-viewed-list" class="rank-list"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Ең көп «Сақталғандарға» қосылғандар</h2>
+            <p class="panel-sub">Пайдаланушылардың Bookmark тізіміндегі көшбасшылар</p>
+          </div>
+        </div>
+        <div id="top-bookmarked-list" class="rank-list"></div>
+      </article>
+    </section>
+
+    <!-- 4. USERS & BAN CONTROL -->
+    <section id="sec-users" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Қолданушылар тізімі және Басқару (Ban / Unban)</h2>
+          <p class="panel-sub">Google Auth және Email аккаунттары. Бұғатталғандар API-ға кіргенде 403 Forbidden алады.</p>
+        </div>
+        <div class="filter-toolbar">
+          <search>
+            <label for="user-search" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;">Қолданушы іздеу</label>
+            <input type="search" id="user-search" placeholder="Аты немесе email бойынша іздеу..." autocorrect="off" autocapitalize="none" spellcheck="false">
+          </search>
+          <select id="user-filter" aria-label="Сүзгі" style="width:auto;min-width:165px;">
+            <option value="all">Барлығы</option>
+            <option value="google">Тек Google Auth</option>
+            <option value="email">Тек Email</option>
+            <option value="banned">Тек Бұғатталғандар</option>
+          </select>
+        </div>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="users-table-caption" class="table-wrapper">
+        <table class="responsive-table">
+          <caption id="users-table-caption">Тіркелген қолданушылар кестесі</caption>
+          <thead>
+            <tr>
+              <th scope="col">Қолданушы</th>
+              <th scope="col">Email</th>
+              <th scope="col">Кіру түрі</th>
+              <th scope="col">Рөлі</th>
+              <th scope="col">Соңғы кіру</th>
+              <th scope="col">Мәртебе</th>
+              <th scope="col">Әрекет</th>
+            </tr>
+          </thead>
+          <tbody id="users-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 5. NEW ANIMES & GLOBAL NOTIFICATIONS -->
+    <section id="sec-content" class="grid-equal">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Жаңа аниме қосу</h2>
+            <p class="panel-sub">Қосылған аниме каталогқа (/api/animes) және жаңа тізімге түседі</p>
+          </div>
+        </div>
+
+        <form id="anime-form">
+          <div class="field-row">
+            <div class="field-group">
+              <label for="anime-title">Аниме атауы *</label>
+              <input type="text" id="anime-title" name="title" placeholder="Мысалы: Dandadan" required>
+            </div>
+            <div class="field-group">
+              <label for="anime-title-kk">Қазақша атауы</label>
+              <input type="text" id="anime-title-kk" name="titleKk" placeholder="Дандадан">
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field-group">
+              <label for="anime-genres">Жанрлар (үтірмен)</label>
+              <input type="text" id="anime-genres" name="genres" value="Action, Sci-Fi, Comedy">
+            </div>
+            <div class="field-group">
+              <label for="anime-episodes">Бөлім саны / Рейтинг</label>
+              <div style="display:flex;gap:8px;">
+                <input type="text" inputmode="numeric" id="anime-episodes" name="episodes" value="12" aria-label="Бөлім саны">
+                <input type="text" inputmode="decimal" id="anime-rating" name="rating" value="8.8" aria-label="Рейтинг">
+              </div>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="anime-poster">Постер URL</label>
+            <input type="url" id="anime-poster" name="posterUrl" placeholder="https://s4.anilist.co/..." autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width:100%;">Каталогқа қосу</button>
+        </form>
+
+        <div tabindex="0" role="region" aria-labelledby="new-animes-caption" class="table-wrapper" style="max-block-size:280px;">
+          <table class="responsive-table">
+            <caption id="new-animes-caption">Жаңа келіп жатқан анимелер</caption>
+            <thead>
+              <tr>
+                <th scope="col">Аниме</th>
+                <th scope="col">Күйі</th>
+                <th scope="col">Қаралым</th>
+                <th scope="col">Жою</th>
+              </tr>
+            </thead>
+            <tbody id="animes-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Қоңырау бетіне хабарлама жіберу</h2>
+            <p class="panel-sub">Барлық қолданушылардың «Хабарламалар» (Bell) бетіне лезде жетеді</p>
+          </div>
+        </div>
+
+        <form id="notif-form">
+          <div class="field-row">
+            <div class="field-group">
+              <label for="notif-title">Хабарлама тақырыбы *</label>
+              <input type="text" id="notif-title" name="title" placeholder="Solo Leveling 2 — жаңа серия!" required>
+            </div>
+            <div class="field-group">
+              <label for="notif-tag">Тег</label>
+              <select id="notif-tag" name="tag">
+                <option value="Жаңа бөлім">Жаңа бөлім</option>
+                <option value="Жүйелік">Жүйелік</option>
+                <option value="Премьера">Премьера</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="notif-message">Мәтіні *</label>
+            <textarea id="notif-message" name="message" placeholder="Қосымшада жаңа бөлім қазақша субтитр және орысша озвучкамен шықты!" required></textarea>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width:100%;">Барлық қолданушыға жіберу</button>
+        </form>
+
+        <div>
+          <h3 style="margin:4px 0 10px;font-size:0.85rem;color:var(--muted);">Соңғы жіберілген хабарламалар</h3>
+          <div id="notif-list" class="notif-list"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- 6. CUSTOM VOICEOVERS / DUB STREAMS -->
+    <section id="sec-dubs" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Озвучка және серия сілтемесін қосу (Multi-Dub)</h2>
+          <p class="panel-sub">Қосылған қазақша немесе кез келген жаңа озвучка плеер тізімінің ең басына (1-орынға) шығады.</p>
+        </div>
+      </div>
+
+      <form id="dub-form">
+        <div class="field-row">
+          <div class="field-group">
+            <label for="dub-anime-select">Аниме таңдау (немесе ID)</label>
+            <select id="dub-anime-select" name="animeSelect"></select>
+          </div>
+          <div class="field-group">
+            <label for="dub-anime-id">Аниме ID *</label>
+            <input type="text" id="dub-anime-id" name="animeId" placeholder="16498" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field-group">
+            <label for="dub-name">Озвучка атауы *</label>
+            <input type="text" id="dub-name" name="dubName" list="dub-name-presets" placeholder="Мысалы: Qazaq Anime немесе DreamCast" required>
+            <datalist id="dub-name-presets">
+              <option value="Қазақша (Sub/Dub)">
+              <option value="Qazaq Anime">
+              <option value="AniLibria">
+              <option value="AnimeVost">
+              <option value="Studio Band">
+              <option value="DreamCast">
+              <option value="Original (Sub)">
+            </datalist>
+          </div>
+          <div class="field-row" style="margin-bottom:0;">
+            <div class="field-group">
+              <label for="dub-episode">Серия нөмірі (0 = барлық)</label>
+              <input type="text" inputmode="numeric" id="dub-episode" name="episodeNumber" value="1" required>
+            </div>
+            <div class="field-group">
+              <label for="dub-language">Тілі / Түрі</label>
+              <select id="dub-language" name="language">
+                <option value="kk">Қазақша (kk)</option>
+                <option value="ru">Орысша (ru)</option>
+                <option value="ja">Жапонша + Суб (ja)</option>
+                <option value="en">Ағылшынша (en)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="dub-url">Видео ағын сілтемесі (.mp4 немесе .m3u8) *</label>
+          <input type="url" id="dub-url" name="videoUrl" placeholder="https://.../playlist.m3u8 немесе https://.../ep1.mp4" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width:100%;">Озвучка сілтемесін сақтау</button>
+      </form>
+
+      <div tabindex="0" role="region" aria-labelledby="dubs-table-caption" class="table-wrapper" style="max-block-size:320px;">
+        <table class="responsive-table">
+          <caption id="dubs-table-caption">Қосылған озвучка сілтемелері</caption>
+          <thead>
+            <tr>
+              <th scope="col">Озвучка</th>
+              <th scope="col">Аниме</th>
+              <th scope="col">Серия</th>
+              <th scope="col">Тілі</th>
+              <th scope="col">Сілтеме</th>
+              <th scope="col">Жою</th>
+            </tr>
+          </thead>
+          <tbody id="dubs-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="status-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    (() => {
+      let currentChartMode = 'yearly';
+      let lastStats = null;
+      let allUsers = [];
+
+      const statusRegion = document.getElementById('status-region');
+      const lastUpdatedText = document.getElementById('last-updated-text');
+
+      function showToast(message) {
+        const div = document.createElement('div');
+        div.className = 'toast';
+        div.textContent = message;
+        statusRegion.appendChild(div);
+        setTimeout(() => {
+          div.remove();
+        }, 3600);
+      }
+
+      function formatTime(iso) {
+        if (!iso) return '—';
+        try {
+          const d = new Date(iso);
+          return d.toLocaleString('kk-KZ', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+        } catch (_) {
+          return iso;
+        }
+      }
+
+      async function apiFetch(url, options = {}) {
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          ...options,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        return data;
+      }
+
+      function renderKpis(overview) {
+        document.getElementById('kpi-total-users').textContent = overview.totalUsers ?? 0;
+        document.getElementById('kpi-auth-split').innerHTML =
+          `Google: <strong>${overview.googleUsers ?? 0}</strong> • Email: <strong>${overview.emailUsers ?? 0}</strong>`;
+        document.getElementById('kpi-dau').textContent = overview.dau ?? 0;
+        document.getElementById('kpi-mau').textContent = overview.mau ?? 0;
+        document.getElementById('kpi-banned').textContent = overview.bannedUsers ?? 0;
+        document.getElementById('kpi-views-bookmarks').textContent =
+          (overview.totalViews ?? 0).toLocaleString('ru-RU');
+        document.getElementById('kpi-bookmarks-sub').innerHTML =
+          `Сақталғандар: <strong>${overview.totalBookmarks ?? 0}</strong> • Тарих: <strong>${overview.totalHistory ?? 0}</strong>`;
+        document.getElementById('kpi-catalog').textContent = overview.totalAnimes ?? 0;
+        document.getElementById('kpi-notif-sub').innerHTML =
+          `Хабарламалар: <strong>${overview.totalNotifications ?? 0}</strong>`;
+      }
+
+      function renderTrafficChart() {
+        const svg = document.getElementById('traffic-svg');
+        const subtitle = document.getElementById('traffic-chart-subtitle');
+        if (!lastStats) return;
+
+        const dataset =
+          currentChartMode === 'yearly'
+            ? lastStats.yearlyTraffic || []
+            : lastStats.dailyTraffic || [];
+
+        subtitle.textContent =
+          currentChartMode === 'yearly'
+            ? 'Жылдық (12 ай) бойынша кіріп-шығу мен бірегей қолданушылар динамикасы'
+            : 'Соңғы 14 күндегі күнделікті кірулер мен DAU көрсеткіші';
+
+        const W = 760;
+        const H = 240;
+        const padL = 42;
+        const padR = 16;
+        const padT = 20;
+        const padB = 34;
+        const innerW = W - padL - padR;
+        const innerH = H - padT - padB;
+
+        const maxVal = Math.max(
+          10,
+          ...dataset.map((item) => Math.max(item.visits || 0, item.uniqueUsers || item.dau || 0)),
+        );
+
+        const ns = 'http://www.w3.org/2000/svg';
+        svg.replaceChildren();
+
+        // Grid lines
+        for (let i = 0; i <= 4; i++) {
+          const y = padT + (innerH / 4) * i;
+          const line = document.createElementNS(ns, 'line');
+          line.setAttribute('x1', padL);
+          line.setAttribute('x2', W - padR);
+          line.setAttribute('y1', y);
+          line.setAttribute('y2', y);
+          line.setAttribute('stroke', '#22222c');
+          line.setAttribute('stroke-dasharray', '3 3');
+          svg.appendChild(line);
+
+          const val = Math.round(maxVal * (1 - i / 4));
+          const lbl = document.createElementNS(ns, 'text');
+          lbl.setAttribute('x', padL - 8);
+          lbl.setAttribute('y', y + 4);
+          lbl.setAttribute('text-anchor', 'end');
+          lbl.setAttribute('fill', '#8e8e9e');
+          lbl.setAttribute('font-size', '10');
+          lbl.textContent = String(val);
+          svg.appendChild(lbl);
+        }
+
+        const step = innerW / Math.max(1, dataset.length);
+        const barW = Math.min(28, step * 0.56);
+
+        dataset.forEach((item, idx) => {
+          const visits = Number(item.visits || 0);
+          const usersVal = Number(item.uniqueUsers ?? item.dau ?? 0);
+          const cx = padL + idx * step + step / 2;
+
+          const hVisit = Math.max(3, (visits / maxVal) * innerH);
+          const rect = document.createElementNS(ns, 'rect');
+          rect.setAttribute('x', cx - barW / 2);
+          rect.setAttribute('y', padT + innerH - hVisit);
+          rect.setAttribute('width', barW);
+          rect.setAttribute('height', hVisit);
+          rect.setAttribute('rx', 6);
+          rect.setAttribute('fill', '#910029');
+          const titleEl = document.createElementNS(ns, 'title');
+          titleEl.textContent = `${item.label}: ${visits} кіру, ${usersVal} қолданушы`;
+          rect.appendChild(titleEl);
+          svg.appendChild(rect);
+
+          if (usersVal > 0) {
+            const hUser = Math.max(2, (usersVal / maxVal) * innerH);
+            const uRect = document.createElementNS(ns, 'rect');
+            uRect.setAttribute('x', cx - barW / 4);
+            uRect.setAttribute('y', padT + innerH - hUser);
+            uRect.setAttribute('width', barW / 2);
+            uRect.setAttribute('height', hUser);
+            uRect.setAttribute('rx', 3);
+            uRect.setAttribute('fill', '#ff5c8a');
+            uRect.setAttribute('opacity', '0.85');
+            svg.appendChild(uRect);
+          }
+
+          const xLbl = document.createElementNS(ns, 'text');
+          xLbl.setAttribute('x', cx);
+          xLbl.setAttribute('y', H - 10);
+          xLbl.setAttribute('text-anchor', 'middle');
+          xLbl.setAttribute('fill', '#9b9ba8');
+          xLbl.setAttribute('font-size', '10.5');
+          xLbl.textContent = item.label;
+          svg.appendChild(xLbl);
+        });
+      }
+
+      function renderLanguageAndVoiceover(langs, voiceovers) {
+        const pillsBox = document.getElementById('lang-pills');
+        pillsBox.replaceChildren();
+        (langs || []).forEach((lang) => {
+          const card = document.createElement('div');
+          card.className = 'lang-card';
+          const code = document.createElement('span');
+          code.className = 'lang-code';
+          code.textContent = lang.code;
+          const pct = document.createElement('span');
+          pct.className = 'lang-pct';
+          pct.textContent = `${lang.percent}%`;
+          const cnt = document.createElement('span');
+          cnt.className = 'lang-count';
+          cnt.textContent = `${lang.label} • ${lang.count}`;
+          card.append(code, pct, cnt);
+          pillsBox.appendChild(card);
+        });
+
+        const barsBox = document.getElementById('voiceover-bars');
+        barsBox.replaceChildren();
+        (voiceovers || []).forEach((vo) => {
+          const row = document.createElement('div');
+          row.className = 'bar-row';
+          const meta = document.createElement('div');
+          meta.className = 'bar-meta';
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = vo.name;
+          const pctSpan = document.createElement('span');
+          pctSpan.style.color = 'var(--accent-soft)';
+          pctSpan.textContent = `${vo.count} (${vo.percent}%)`;
+          meta.append(nameSpan, pctSpan);
+
+          const track = document.createElement('div');
+          track.className = 'bar-track';
+          const fill = document.createElement('div');
+          fill.className = 'bar-fill';
+          fill.style.width = `${Math.max(4, vo.percent)}%`;
+          track.appendChild(fill);
+
+          row.append(meta, track);
+          barsBox.appendChild(row);
+        });
+      }
+
+      function renderRankList(containerId, items, metricFn, emptyText) {
+        const box = document.getElementById(containerId);
+        box.replaceChildren();
+        if (!items || items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-msg';
+          empty.textContent = emptyText;
+          box.appendChild(empty);
+          return;
+        }
+
+        items.slice(0, 6).forEach((item, index) => {
+          const row = document.createElement('div');
+          row.className = 'rank-item';
+
+          const num = document.createElement('div');
+          num.className = 'rank-num';
+          num.textContent = String(index + 1);
+
+          const img = document.createElement('img');
+          img.className = 'rank-poster';
+          img.alt = '';
+          img.loading = 'lazy';
+          img.src = item.posterUrl || 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="40" height="54"><rect width="40" height="54" fill="%231a1a22"/></svg>';
+
+          const info = document.createElement('div');
+          info.className = 'rank-info';
+          const title = document.createElement('div');
+          title.className = 'rank-title';
+          title.textContent = item.title;
+          const sub = document.createElement('div');
+          sub.className = 'rank-sub';
+          sub.textContent = `★ ${Number(item.rating || 8.5).toFixed(1)} • ID: ${item.id}`;
+          info.append(title, sub);
+
+          const metric = document.createElement('div');
+          metric.className = 'rank-metric';
+          metric.textContent = metricFn(item);
+
+          row.append(num, img, info, metric);
+          box.appendChild(row);
+        });
+      }
+
+      function renderUsersTable() {
+        const tbody = document.getElementById('users-tbody');
+        const q = document.getElementById('user-search').value.trim().toLowerCase();
+        const filter = document.getElementById('user-filter').value;
+
+        const filtered = allUsers.filter((u) => {
+          if (filter === 'google' && u.authProvider !== 'google') return false;
+          if (filter === 'email' && u.authProvider === 'google') return false;
+          if (filter === 'banned' && !u.isBanned) return false;
+          if (q) {
+            const hay = `${u.name || ''} ${u.username || ''} ${u.email || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        tbody.replaceChildren();
+        if (filtered.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 7;
+          td.className = 'empty-msg';
+          td.textContent = 'Қолданушылар әлі жоқ немесе сүзгіге сәйкес келмеді';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        filtered.forEach((user) => {
+          const tr = document.createElement('tr');
+
+          // Sticky header column
+          const th = document.createElement('th');
+          th.scope = 'row';
+          const userCell = document.createElement('div');
+          userCell.className = 'user-cell';
+          const av = document.createElement('div');
+          av.className = 'avatar';
+          if (user.avatarUrl) {
+            const img = document.createElement('img');
+            img.src = user.avatarUrl;
+            img.alt = '';
+            img.onerror = () => { av.textContent = (user.name || 'A')[0].toUpperCase(); };
+            av.appendChild(img);
+          } else {
+            av.textContent = (user.name || user.email || 'A')[0].toUpperCase();
+          }
+          const nameEl = document.createElement('span');
+          nameEl.textContent = user.name || user.username || 'User';
+          userCell.append(av, nameEl);
+          th.appendChild(userCell);
+
+          const tdEmail = document.createElement('td');
+          tdEmail.dataset.label = 'Email';
+          tdEmail.textContent = user.email || '—';
+
+          const tdAuth = document.createElement('td');
+          tdAuth.dataset.label = 'Кіру түрі';
+          const authBadge = document.createElement('span');
+          authBadge.className = `badge ${user.authProvider === 'google' ? 'badge-google' : 'badge-email'}`;
+          authBadge.textContent = user.authProvider === 'google' ? 'Google' : 'Email';
+          tdAuth.appendChild(authBadge);
+
+          const tdRole = document.createElement('td');
+          tdRole.dataset.label = 'Рөлі';
+          tdRole.textContent = user.role || 'user';
+
+          const tdLast = document.createElement('td');
+          tdLast.dataset.label = 'Соңғы кіру';
+          tdLast.textContent = formatTime(user.lastLoginAt || user.createdAt);
+
+          const tdStatus = document.createElement('td');
+          tdStatus.dataset.label = 'Мәртебе';
+          const stBadge = document.createElement('span');
+          stBadge.className = `badge ${user.isBanned ? 'badge-banned' : 'badge-active'}`;
+          stBadge.textContent = user.isBanned ? 'Бұғатталған' : 'Белсенді';
+          tdStatus.appendChild(stBadge);
+
+          const tdAction = document.createElement('td');
+          tdAction.dataset.label = 'Әрекет';
+          const banBtn = document.createElement('button');
+          banBtn.type = 'button';
+          banBtn.className = `btn ${user.isBanned ? 'btn-success' : 'btn-danger'}`;
+          banBtn.textContent = user.isBanned ? 'Бұғаттан шығару (Unban)' : 'Бұғаттау (Ban)';
+          banBtn.addEventListener('click', () => toggleUserBan(user));
+          tdAction.appendChild(banBtn);
+
+          tr.append(th, tdEmail, tdAuth, tdRole, tdLast, tdStatus, tdAction);
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderAnimesTable(animes) {
+        const tbody = document.getElementById('animes-tbody');
+        tbody.replaceChildren();
+        if (!animes || animes.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 4;
+          td.className = 'empty-msg';
+          td.textContent = 'Аниме тізімі бос';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        animes.forEach((anime) => {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th');
+          th.scope = 'row';
+          th.textContent = anime.titleKk || anime.title;
+
+          const tdStatus = document.createElement('td');
+          tdStatus.dataset.label = 'Күйі';
+          const badge = document.createElement('span');
+          badge.className = `badge ${anime.isNew ? 'badge-new' : 'badge-active'}`;
+          badge.textContent = anime.isNew ? 'Жаңа' : (anime.status || 'TV');
+          tdStatus.appendChild(badge);
+
+          const tdViews = document.createElement('td');
+          tdViews.dataset.label = 'Қаралым';
+          tdViews.textContent = String(anime.views || 0);
+
+          const tdDel = document.createElement('td');
+          tdDel.dataset.label = 'Жою';
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-danger';
+          delBtn.textContent = 'Өшіру';
+          delBtn.addEventListener('click', () => deleteAnime(anime.id));
+          tdDel.appendChild(delBtn);
+
+          tr.append(th, tdStatus, tdViews, tdDel);
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderNotifications(items) {
+        const list = document.getElementById('notif-list');
+        list.replaceChildren();
+        if (!items || items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-msg';
+          empty.textContent = 'Хабарламалар жоқ';
+          list.appendChild(empty);
+          return;
+        }
+
+        items.forEach((n) => {
+          const card = document.createElement('div');
+          card.className = 'notif-card';
+          const body = document.createElement('div');
+          const title = document.createElement('p');
+          title.className = 'notif-title';
+          title.textContent = `[${n.tag || 'Жүйелік'}] ${n.title}`;
+          const msg = document.createElement('p');
+          msg.className = 'notif-msg';
+          msg.textContent = `${n.message} • ${formatTime(n.createdAt)}`;
+          body.append(title, msg);
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-danger';
+          delBtn.textContent = 'Жою';
+          delBtn.addEventListener('click', () => deleteNotification(n.id));
+
+          card.append(body, delBtn);
+          list.appendChild(card);
+        });
+      }
+
+      async function toggleUserBan(user) {
+        try {
+          const res = await apiFetch(`/api/admin/users/${encodeURIComponent(user.id || user.email)}/ban`, {
+            method: 'POST',
+            body: JSON.stringify({ isBanned: !user.isBanned }),
+          });
+          showToast(`${user.email}: ${res.message}`);
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      }
+
+      async function deleteAnime(id) {
+        try {
+          await apiFetch(`/api/admin/animes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('Аниме каталогтан өшірілді');
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      }
+
+      async function deleteNotification(id) {
+        try {
+          await apiFetch(`/api/admin/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('Хабарлама өшірілді');
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      }
+
+      async function deleteDubEntry(animeId, dubId) {
+        try {
+          await apiFetch(`/api/admin/animes/${encodeURIComponent(animeId)}/episodes/${encodeURIComponent(dubId)}`, {
+            method: 'DELETE',
+          });
+          showToast('Озвучка өшірілді');
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      }
+
+      function populateAnimeSelect(animes) {
+        const select = document.getElementById('dub-anime-select');
+        const idInput = document.getElementById('dub-anime-id');
+        const prev = select.value;
+        select.replaceChildren();
+
+        const customOpt = document.createElement('option');
+        customOpt.value = '';
+        customOpt.textContent = '— Тізімнен таңдау немесе қолмен ID жазу —';
+        select.appendChild(customOpt);
+
+        (animes || []).forEach((a) => {
+          const opt = document.createElement('option');
+          opt.value = a.id;
+          opt.textContent = `${a.titleKk || a.title} (ID: ${a.id})`;
+          select.appendChild(opt);
+        });
+
+        if (prev && Array.from(select.options).some((o) => o.value === prev)) {
+          select.value = prev;
+        } else if (animes && animes.length > 0 && !idInput.value) {
+          select.value = animes[0].id;
+          idInput.value = animes[0].id;
+        }
+      }
+
+      function renderDubsTable(dubs) {
+        const tbody = document.getElementById('dubs-tbody');
+        tbody.replaceChildren();
+        if (!dubs || dubs.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'empty-msg';
+          td.textContent = 'Қосымша озвучка сілтемелері әлі қосылмаған';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        dubs.forEach((d) => {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th');
+          th.scope = 'row';
+          th.textContent = d.dubName;
+
+          const tdAnime = document.createElement('td');
+          tdAnime.dataset.label = 'Аниме';
+          tdAnime.textContent = d.animeTitle || d.animeId;
+
+          const tdEp = document.createElement('td');
+          tdEp.dataset.label = 'Серия';
+          tdEp.textContent = d.episodeNumber === 0 ? 'Барлық' : `${d.episodeNumber}-серия`;
+
+          const tdLang = document.createElement('td');
+          tdLang.dataset.label = 'Тілі';
+          tdLang.textContent = String(d.language || 'kk').toUpperCase();
+
+          const tdUrl = document.createElement('td');
+          tdUrl.dataset.label = 'Сілтеме';
+          tdUrl.style.maxWidth = '240px';
+          tdUrl.style.overflow = 'hidden';
+          tdUrl.style.textOverflow = 'ellipsis';
+          tdUrl.style.whiteSpace = 'nowrap';
+          tdUrl.textContent = d.videoUrl;
+
+          const tdDel = document.createElement('td');
+          tdDel.dataset.label = 'Жою';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-danger';
+          btn.textContent = 'Өшіру';
+          btn.addEventListener('click', () => deleteDubEntry(d.animeId, d.id));
+          tdDel.appendChild(btn);
+
+          tr.append(th, tdAnime, tdEp, tdLang, tdUrl, tdDel);
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function loadAllData() {
+        try {
+          const [statsRes, usersRes, animesRes, notifsRes, dubsRes] = await Promise.all([
+            apiFetch('/api/admin/stats'),
+            apiFetch('/api/admin/users'),
+            apiFetch('/api/admin/animes'),
+            apiFetch('/api/admin/notifications'),
+            apiFetch('/api/admin/dubs'),
+          ]);
+
+          lastStats = statsRes;
+          allUsers = usersRes.data || [];
+
+          renderKpis(statsRes.overview || {});
+          renderTrafficChart();
+          renderLanguageAndVoiceover(statsRes.languageBreakdown, statsRes.voiceoverBreakdown);
+          renderRankList(
+            'top-viewed-list',
+            statsRes.topViewedAnimes,
+            (i) => `${i.views} қаралым`,
+            'Қаралым деректері әлі жоқ',
+          );
+          renderRankList(
+            'top-bookmarked-list',
+            statsRes.topBookmarkedAnimes,
+            (i) => `${i.bookmarkCount} сақталды`,
+            'Әзірге сақталған анимелер жоқ',
+          );
+          renderUsersTable();
+          renderAnimesTable(animesRes.data || []);
+          populateAnimeSelect(animesRes.data || []);
+          renderNotifications(notifsRes.data || []);
+          renderDubsTable(dubsRes.data || []);
+
+          lastUpdatedText.textContent = `Жаңартылды: ${new Date().toLocaleTimeString('kk-KZ')}`;
+        } catch (err) {
+          lastUpdatedText.textContent = 'Сервермен байланыс жоқ';
+          showToast(`Дерек жүктеу қатесі: ${err.message}`);
+        }
+      }
+
+      // Wire events
+      document.getElementById('refresh-btn').addEventListener('click', loadAllData);
+      document.getElementById('user-search').addEventListener('input', renderUsersTable);
+      document.getElementById('user-filter').addEventListener('change', renderUsersTable);
+
+      const btnYearly = document.getElementById('btn-chart-yearly');
+      const btnDaily = document.getElementById('btn-chart-daily');
+      btnYearly.addEventListener('click', () => {
+        currentChartMode = 'yearly';
+        btnYearly.setAttribute('aria-pressed', 'true');
+        btnDaily.setAttribute('aria-pressed', 'false');
+        renderTrafficChart();
+      });
+      btnDaily.addEventListener('click', () => {
+        currentChartMode = 'daily';
+        btnDaily.setAttribute('aria-pressed', 'true');
+        btnYearly.setAttribute('aria-pressed', 'false');
+        renderTrafficChart();
+      });
+
+      document.getElementById('anime-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = document.getElementById('anime-title').value.trim();
+        const titleKk = document.getElementById('anime-title-kk').value.trim();
+        const genres = document.getElementById('anime-genres').value.trim();
+        const episodes = Number(document.getElementById('anime-episodes').value) || 12;
+        const rating = Number(document.getElementById('anime-rating').value) || 8.5;
+        const posterUrl = document.getElementById('anime-poster').value.trim();
+
+        try {
+          await apiFetch('/api/admin/animes', {
+            method: 'POST',
+            body: JSON.stringify({
+              title,
+              titleKk: titleKk || title,
+              genres,
+              episodes,
+              rating,
+              posterUrl,
+              isNew: true,
+              status: 'RELEASING',
+            }),
+          });
+          e.target.reset();
+          showToast(`«${title}» каталогқа қосылды`);
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      });
+
+      document.getElementById('notif-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = document.getElementById('notif-title').value.trim();
+        const tag = document.getElementById('notif-tag').value;
+        const message = document.getElementById('notif-message').value.trim();
+
+        try {
+          await apiFetch('/api/admin/notifications', {
+            method: 'POST',
+            body: JSON.stringify({ title, tag, message }),
+          });
+          e.target.reset();
+          showToast('Хабарлама барлық қолданушыларға жіберілді!');
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      });
+
+      document.getElementById('dub-anime-select').addEventListener('change', (e) => {
+        if (e.target.value) {
+          document.getElementById('dub-anime-id').value = e.target.value;
+        }
+      });
+
+      document.getElementById('dub-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const animeId = document.getElementById('dub-anime-id').value.trim();
+        const dubName = document.getElementById('dub-name').value.trim();
+        const episodeNumber = Number(document.getElementById('dub-episode').value);
+        const language = document.getElementById('dub-language').value;
+        const videoUrl = document.getElementById('dub-url').value.trim();
+        const kind = language === 'ja' ? 'sub' : 'dub';
+
+        try {
+          await apiFetch(`/api/admin/animes/${encodeURIComponent(animeId)}/episodes`, {
+            method: 'POST',
+            body: JSON.stringify({
+              dubName,
+              episodeNumber: Number.isFinite(episodeNumber) ? episodeNumber : 1,
+              language,
+              kind,
+              videoUrl,
+            }),
+          });
+          document.getElementById('dub-url').value = '';
+          showToast(`«${dubName}» озвучкасы сәтті қосылды!`);
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      });
+
+      loadAllData();
+      setInterval(loadAllData, 15000);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "nav_home": "Басты бет",
+  "nav_saved": "Сақталғандар",
+  "nav_search": "Іздеу",
+  "nav_notifications": "Хабарламалар",
+  "nav_profile": "Профиль",
+
+  "btn_watch": "Көру",
+  "btn_watch_ep_1": "1-ші бөлімді көру",
+  "btn_save": "Сақтау",
+  "btn_saved": "Сақталды",
+  "btn_more": "Толығырақ",
+
+  "title_popular_now": "Қазір танымал",
+  "title_top_rated": "Жоғары рейтингті туындылар",
+  "title_continue_watching": "Көруді жалғастыру",
+  "title_episodes": "Бөлімдер",
+  "title_season": "маусым",
+
+  "menu_media_activity": "МЕДИА ЖӘНЕ БЕЛСЕНДІЛІК",
+  "menu_settings_interface": "БАПТАУЛАР МЕН ИНТЕРФЕЙС",
+  "menu_language": "Қолданба тілі",
+  "menu_language_sub": "Мәзір мен субтитрлер",
+  "menu_video_quality": "Бейне сапасы",
+  "menu_dark_mode": "Түнгі тақырып",
+  "menu_notifications": "Хабарландырулар",
+  "menu_watch_history": "Көру тарихы",
+  "menu_downloads": "Офлайн жүктеулер",
+  "menu_saved_anime": "Сақталған анимелер",
+
+  "lang_sheet_title": "Тілді таңдаңыз",
+  "lang_sheet_subtitle": "Қосымшаның интерфейс тілін ауыстыру",
+  "lang_kk": "Қазақша (Қазақ тілі)",
+  "lang_ru": "Русский (Орыс тілі)",
+  "lang_en": "English (Ағылшын тілі)",
+
+  "search_placeholder": "Аниме, кейіпкер немесе жанр іздеу…",
+  "search_suggestions": "Ұсыныстар"
+}
