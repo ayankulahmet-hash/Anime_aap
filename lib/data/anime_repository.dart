@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../core/localization/app_localizations.dart';
 import '../models/anime_model.dart';
 import 'anime_dictionary.dart';
+import 'api_service.dart';
 import 'russian_title_cache.dart';
 
 /// Жанр конфигурациясы (API мәні -> локализацияланған атауы + сұрыптау түрі)
@@ -100,7 +102,8 @@ class AnimeRepository {
   static DateTime _lastShikimoriCall =
       DateTime.fromMillisecondsSinceEpoch(0);
 
-  static const Set<String> _seasonAllowedFormats = {'TV', 'TV_SHORT', 'ONA'};
+  // Тек негізгі TV маусымдары ғана: SPIN_OFF, SIDE_STORY, SPECIAL, OVA, ONA, MOVIE, ALTERNATIVE алынып тасталады
+  static const Set<String> _seasonAllowedFormats = {'TV'};
 
   /// Басты бет пен Іздеу сүзгісінде қолданылатын 9 негізгі жанр
   static const List<GenreConfig> homeGenres = [
@@ -331,6 +334,52 @@ $_sharedFragmentF
     return model;
   }
 
+  /// Барлық карточка постерлері мен баннерлерін ТЕК TMDB суреттерімен байытады!
+  /// AniList суреті тек TMDB-де мүлдем сурет болмаған жағдайда ғана (қара экран шықпас үшін) резерв ретінде қалады.
+  static Future<List<AnimeModel>> enrichAndFilterWithTmdbArtwork(
+    List<AnimeModel> rawList,
+  ) async {
+    if (rawList.isEmpty) return const [];
+
+    final List<AnimeModel> validList = [];
+    for (final anime in rawList) {
+      final cleanId = anime.id.trim();
+      if (!ApiService.isValidAnilistId(cleanId)) continue;
+      _animeCache[cleanId] = anime;
+      validList.add(anime);
+    }
+
+    if (validList.isEmpty || ApiService.isNetworkSyncDisabled) {
+      return validList;
+    }
+
+    final Map<String, AnimeArtworkData> artMap =
+        await ApiService.fetchBatchAnimeArtwork(
+      validList,
+      lightweight: true,
+    ).catchError((_) => <String, AnimeArtworkData>{});
+
+    if (artMap.isEmpty) return validList;
+
+    final List<AnimeModel> enriched = [];
+    for (final anime in validList) {
+      final cleanId = anime.id.trim();
+      final art = artMap[cleanId];
+      if (art != null && (art.hasTmdbPoster || art.hasTmdbBackdrop)) {
+        final updated = anime.copyWith(
+          posterUrl: art.hasTmdbPoster ? art.posterUrl : anime.posterUrl,
+          coverUrl: art.hasTmdbBackdrop ? art.backdropUrl : anime.coverUrl,
+        );
+        _animeCache[cleanId] = updated;
+        enriched.add(updated);
+      } else {
+        enriched.add(anime);
+      }
+    }
+
+    return enriched;
+  }
+
   /// Басты бет кэшін тазарту (Pull-to-refresh үшін)
   static void clearHomeCache() {
     _homeFeedCache = null;
@@ -472,9 +521,49 @@ $_sharedFragmentF
       spotlights.add(model);
     }
 
+    // Басты беттегі барлық карточкалар мен промо-баннерлерді БІР ПАРАЛЛЕЛЬ пакетпен TMDB суреттеріне ауыстырамыз
+    final List<AnimeModel> allUnique = [];
+    final Set<String> seenUnique = {};
+    for (final row in rows) {
+      for (final item in row.items) {
+        if (seenUnique.add(item.id)) allUnique.add(item);
+      }
+    }
+    for (final sp in spotlights) {
+      if (seenUnique.add(sp.id)) allUnique.add(sp);
+    }
+
+    final List<AnimeModel> verifiedList =
+        await enrichAndFilterWithTmdbArtwork(allUnique);
+    final Map<String, AnimeModel> verifiedById = {
+      for (final a in verifiedList) a.id: a,
+    };
+
+    final List<HomeGenreRow> tmdbRows = [];
+    for (final row in rows) {
+      final filteredItems = row.items
+          .map((item) => verifiedById[item.id])
+          .whereType<AnimeModel>()
+          .toList();
+      if (filteredItems.isNotEmpty) {
+        tmdbRows.add(
+          HomeGenreRow(
+            genreKey: row.genreKey,
+            title: row.title,
+            items: filteredItems,
+          ),
+        );
+      }
+    }
+
+    final List<AnimeModel> tmdbSpotlights = spotlights
+        .map((sp) => verifiedById[sp.id])
+        .whereType<AnimeModel>()
+        .toList();
+
     return HomeFeedData(
-      rows: rows,
-      spotlights: spotlights,
+      rows: tmdbRows,
+      spotlights: tmdbSpotlights,
     );
   }
 
@@ -513,7 +602,12 @@ $_sharedFragmentF
       'genre': genre.trim(),
     });
 
-    final result = _parsePaginatedResponse(body);
+    final rawResult = _parsePaginatedResponse(body);
+    final tmdbItems = await enrichAndFilterWithTmdbArtwork(rawResult.items);
+    final result = PaginatedAnimeResult(
+      items: tmdbItems,
+      hasNextPage: rawResult.hasNextPage,
+    );
     _genrePageCache[cacheKey] = _CacheEntry(
       data: result,
       timestamp: DateTime.now(),
@@ -620,7 +714,12 @@ $_sharedFragmentF
 ''';
 
     final body = await _postGraphQL(gqlQuery, variables);
-    return _parsePaginatedResponse(body);
+    final rawResult = _parsePaginatedResponse(body);
+    final tmdbItems = await enrichAndFilterWithTmdbArtwork(rawResult.items);
+    return PaginatedAnimeResult(
+      items: tmdbItems,
+      hasNextPage: rawResult.hasNextPage,
+    );
   }
 
   /// 4. Shikimori API арқылы аниме іздеу (10s timeout, custom User-Agent, 250ms rate limit)
@@ -857,13 +956,17 @@ $_sharedFragmentF
           }
 
           if (orderedResults.isNotEmpty) {
-            final res = PaginatedAnimeResult(
-              items: orderedResults,
-              hasNextPage: false,
-            );
-            _multilingualSearchCache[cacheKey] =
-                _CacheEntry(data: res, timestamp: DateTime.now());
-            return res;
+            final tmdbOrdered =
+                await enrichAndFilterWithTmdbArtwork(orderedResults);
+            if (tmdbOrdered.isNotEmpty) {
+              final res = PaginatedAnimeResult(
+                items: tmdbOrdered,
+                hasNextPage: false,
+              );
+              _multilingualSearchCache[cacheKey] =
+                  _CacheEntry(data: res, timestamp: DateTime.now());
+              return res;
+            }
           }
         } catch (_) {
           // AniList idMal сұранысы қате болса, төмендегі fallback-ке өтеді
@@ -974,10 +1077,12 @@ $_sharedFragmentF
       if (pageData is Map<String, dynamic>) {
         final media = pageData['media'];
         if (media is List) {
-          final List<AnimeModel> list = media
+          final List<AnimeModel> rawList = media
               .whereType<Map<String, dynamic>>()
               .map((item) => AnimeModel.fromJson(item))
               .toList();
+          final List<AnimeModel> list =
+              await enrichAndFilterWithTmdbArtwork(rawList);
           for (final anime in list) {
             if (anime.id.isNotEmpty) {
               _animeCache[anime.id] = anime;
@@ -1072,10 +1177,10 @@ $_sharedFragmentF
     return res.items;
   }
 
-  /// ID арқылы аниме туралы толық мәлімет алу (кэшпен)
+  /// Тек бүтін сан `anilistId` арқылы аниме туралы толық мәлімет алу (TMDB постері мен баннерін бірінші кезекте қолданады)
   static Future<AnimeModel?> fetchAnimeById(dynamic id) async {
     final String idStr = (id ?? '').toString().trim();
-    if (idStr.isEmpty) return null;
+    if (!ApiService.isValidAnilistId(idStr)) return null;
 
     final cached = _animeCache[idStr];
     if (cached != null &&
@@ -1084,15 +1189,28 @@ $_sharedFragmentF
     }
 
     final int? idInt = int.tryParse(idStr);
-    if (idInt == null) return cached;
+    if (idInt == null || idInt <= 0) return cached;
 
     try {
       final body = await _postGraphQL(_mediaByIdQuery, {'id': idInt});
       final data = body['data'];
       if (data is Map<String, dynamic> &&
           data['Media'] is Map<String, dynamic>) {
-        final model =
+        AnimeModel model =
             AnimeModel.fromJson(data['Media'] as Map<String, dynamic>);
+        if (!ApiService.isNetworkSyncDisabled) {
+          final artMap = await ApiService.fetchBatchAnimeArtwork(
+            [model],
+            lightweight: true,
+          ).catchError((_) => <String, AnimeArtworkData>{});
+          final art = artMap[idStr];
+          if (art != null && (art.hasTmdbPoster || art.hasTmdbBackdrop)) {
+            model = model.copyWith(
+              posterUrl: art.hasTmdbPoster ? art.posterUrl : model.posterUrl,
+              coverUrl: art.hasTmdbBackdrop ? art.backdropUrl : model.coverUrl,
+            );
+          }
+        }
         _animeCache[idStr] = model;
         return model;
       }
@@ -1215,11 +1333,17 @@ $_sharedFragmentF
 
     final List<AnimeSeasonItem> result = [];
     for (int i = 0; i < fullChainModels.length; i++) {
+      final m = fullChainModels[i];
       result.add(
         AnimeSeasonItem(
-          id: fullChainModels[i].id,
-          title: fullChainModels[i].title,
+          id: m.id,
+          title: m.displayTitle(),
           seasonNumber: i + 1,
+          episodeCount: m.computedEpisodes > 0 ? m.computedEpisodes : null,
+          posterUrl: m.posterUrl,
+          backdropUrl: m.coverUrl,
+          overview: m.synopsis,
+          isTmdbSeason: false,
         ),
       );
     }

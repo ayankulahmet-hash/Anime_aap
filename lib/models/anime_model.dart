@@ -1,7 +1,4 @@
 import '../core/localization/app_localizations.dart';
-import '../core/localization/locale_provider.dart';
-import '../data/anime_dictionary.dart';
-import '../data/russian_title_cache.dart';
 
 /// AniList streamingEpisode элементі
 class StreamingEpisodeInfo {
@@ -74,23 +71,12 @@ class SeasonRelationEdge {
   });
 
   String displayTitle([String? langCode]) {
-    final String lang = langCode ?? localeNotifier.currentLanguage;
-    final String? kk = AnimeDictionary.getKazakhTitleById(nodeId);
-    final String? ru = AnimeDictionary.getRussianTitleById(nodeId);
     final String? en =
         (titleEn != null && titleEn!.trim().isNotEmpty) ? titleEn!.trim() : null;
     final String? rom = (titleRomaji != null && titleRomaji!.trim().isNotEmpty)
         ? titleRomaji!.trim()
         : null;
-    switch (lang) {
-      case 'en':
-        return en ?? rom ?? nodeTitle;
-      case 'ru':
-        return ru ?? en ?? rom ?? nodeTitle;
-      case 'kk':
-      default:
-        return kk ?? ru ?? en ?? rom ?? nodeTitle;
-    }
+    return en ?? rom ?? nodeTitle;
   }
 
   factory SeasonRelationEdge.fromJson(Map<String, dynamic> json) {
@@ -134,32 +120,47 @@ class SeasonRelationEdge {
   }
 }
 
-/// Тізбектелген маусым моделі
+/// Тізбектелген маусым моделі (TMDB негізгі TV маусымдары немесе AniList TV тізбегі)
 class AnimeSeasonItem {
   final String id;
   final String title;
   final int seasonNumber;
+  final int? episodeCount;
+  final String backdropUrl;
+  final String overview;
+  final String posterUrl;
+  final bool isTmdbSeason;
 
   const AnimeSeasonItem({
     required this.id,
     required this.title,
     required this.seasonNumber,
+    this.episodeCount,
+    this.backdropUrl = '',
+    this.overview = '',
+    this.posterUrl = '',
+    this.isTmdbSeason = false,
   });
 
-  String displayTitle([String? langCode]) {
-    final String lang = langCode ?? localeNotifier.currentLanguage;
-    final String? kk = AnimeDictionary.getKazakhTitleById(id);
-    final String? ru = AnimeDictionary.getRussianTitleById(id);
-    switch (lang) {
-      case 'en':
-        return title;
-      case 'ru':
-        return ru ?? title;
-      case 'kk':
-      default:
-        return kk ?? ru ?? title;
-    }
+  /// Таза маусым белгісі: `1-маусым`, `2-маусым` (қайталанусыз)
+  String get cleanLabel => '$seasonNumber-маусым';
+
+  /// Нақты маусым атауы бар болса ғана қайтарады (`Season 1` / `1-сезон` сияқты қайталанғандарды өшіреді)
+  String cleanSubtitle([String? parentAnimeTitle]) {
+    final raw = (isTmdbSeason ? title : displayTitle()).trim();
+    if (raw.isEmpty) return '';
+    final lower = raw.toLowerCase();
+    final parentLower = (parentAnimeTitle ?? '').trim().toLowerCase();
+    if (parentLower.isNotEmpty && lower == parentLower) return '';
+    final genericRegex = RegExp(
+      r'^(?:season\s*\d+|series\s*\d+|сезон\s*\d+|\d+(?:st|nd|rd|th)?\s*season|\d+[\s-]*(?:сезон|маусым))$',
+      caseSensitive: false,
+    );
+    if (genericRegex.hasMatch(raw)) return '';
+    return raw;
   }
+
+  String displayTitle([String? langCode]) => title.trim();
 }
 
 /// AniList GraphQL құрылымына бейімделген таза деректер моделі.
@@ -234,32 +235,12 @@ class AnimeModel {
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  /// Көрсетуге арналған атау (Display-only):
-  /// - en -> titleEn ?? titleRomaji
-  /// - ru -> titleRu ?? titleEn ?? titleRomaji (немесе Shikimori RussianTitleCache)
-  /// - kk -> titleKk ?? titleRu ?? titleEn ?? titleRomaji
-  /// ЕСКЕРТУ: Іздеу мен видео көздерін сәйкестендіруде бұл қолданылмайды!
+  /// Көрсетуге арналған таза түпнұсқа атау (`english ?? romaji`).
   String displayTitle([String? langCode]) {
-    final String lang = langCode ?? localeNotifier.currentLanguage;
     final String? en = _nonEmpty(titleEn) ?? _nonEmpty(englishTitle);
-    final String? romaji =
-        _nonEmpty(titleRomaji) ?? _nonEmpty(romajiTitle) ?? _nonEmpty(title);
-    final String? ru = _nonEmpty(titleRu) ??
-        AnimeDictionary.getRussianTitleById(id) ??
-        (idMal != null ? RussianTitleCache.get(idMal!) : null);
-    final String? kk =
-        _nonEmpty(titleKk) ?? AnimeDictionary.getKazakhTitleById(id);
+    final String? romaji = _nonEmpty(titleRomaji) ?? _nonEmpty(romajiTitle);
     final String fallback = _nonEmpty(title) ?? '';
-
-    switch (lang) {
-      case 'en':
-        return en ?? romaji ?? fallback;
-      case 'ru':
-        return ru ?? en ?? romaji ?? fallback;
-      case 'kk':
-      default:
-        return kk ?? ru ?? en ?? romaji ?? fallback;
-    }
+    return en ?? romaji ?? fallback;
   }
 
   String get localizedTitle => displayTitle();
@@ -345,10 +326,8 @@ class AnimeModel {
         _nonEmpty(json['titleEn']?.toString()) ?? _nonEmpty(englishTitle);
     final String? titleNative =
         _nonEmpty(json['titleNative']?.toString()) ?? _nonEmpty(nativeTitle);
-    final String? titleRu = _nonEmpty(json['titleRu']?.toString()) ??
-        AnimeDictionary.getRussianTitleById(id);
-    final String? titleKk = _nonEmpty(json['titleKk']?.toString()) ??
-        AnimeDictionary.getKazakhTitleById(id);
+    final String? titleRu = _nonEmpty(json['titleRu']?.toString());
+    final String? titleKk = _nonEmpty(json['titleKk']?.toString());
 
     final List<String> synonyms = (json['synonyms'] is List)
         ? (json['synonyms'] as List)

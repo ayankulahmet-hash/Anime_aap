@@ -38,7 +38,7 @@ class BookmarkManager {
 
   static bool isSaved(String id) {
     final cleanId = id.trim();
-    if (cleanId.isEmpty) return false;
+    if (!ApiService.isValidAnilistId(cleanId)) return false;
     return savedAnimeNotifier.value.any((anime) => anime.id.trim() == cleanId);
   }
 
@@ -59,8 +59,9 @@ class BookmarkManager {
                 final model = AnimeModel.fromJson(
                   Map<String, dynamic>.from(item),
                 );
-                if (model.id.trim().isNotEmpty &&
-                    !localList.any((a) => a.id.trim() == model.id.trim())) {
+                final cleanId = model.id.trim();
+                if (ApiService.isValidAnilistId(cleanId) &&
+                    !localList.any((a) => a.id.trim() == cleanId)) {
                   localList.add(model);
                 }
               } catch (_) {}
@@ -84,11 +85,17 @@ class BookmarkManager {
         final Map<String, AnimeModel> merged = {};
         // 1. Алдымен жергілікті тізімді сақтаймыз
         for (final item in currentLocal) {
-          merged[item.id.trim()] = item;
+          final cid = item.id.trim();
+          if (ApiService.isValidAnilistId(cid)) {
+            merged[cid] = item;
+          }
         }
         // 2. Серверден келгендерді қосамыз (егер әлі жоқ болса)
         for (final remote in serverList) {
-          merged.putIfAbsent(remote.id.trim(), () => remote);
+          final rid = remote.id.trim();
+          if (ApiService.isValidAnilistId(rid)) {
+            merged.putIfAbsent(rid, () => remote);
+          }
         }
         final combined = merged.values.toList();
         savedAnimeNotifier.value = List<AnimeModel>.unmodifiable(combined);
@@ -97,6 +104,41 @@ class BookmarkManager {
     } catch (e) {
       debugPrint('[BookmarkManager] Server sync failed (safe fallback to local): $e');
     }
+
+    unawaited(_upgradeBookmarksToTmdbArtwork());
+  }
+
+  static Future<void> _upgradeBookmarksToTmdbArtwork() async {
+    if (ApiService.isNetworkSyncDisabled) return;
+    final current = List<AnimeModel>.from(savedAnimeNotifier.value);
+    if (current.isEmpty) return;
+    try {
+      final artMap = await ApiService.fetchBatchAnimeArtwork(
+        current,
+        lightweight: true,
+      );
+      if (artMap.isEmpty) return;
+      bool changed = false;
+      final latest = List<AnimeModel>.from(savedAnimeNotifier.value);
+      for (int i = 0; i < latest.length; i++) {
+        final item = latest[i];
+        final art = artMap[item.id.trim()];
+        if (art == null) continue;
+        final nextPoster = art.hasTmdbPoster ? art.posterUrl : item.posterUrl;
+        final nextCover = art.hasTmdbBackdrop ? art.backdropUrl : item.coverUrl;
+        if (nextPoster != item.posterUrl || nextCover != item.coverUrl) {
+          latest[i] = item.copyWith(
+            posterUrl: nextPoster,
+            coverUrl: nextCover,
+          );
+          changed = true;
+        }
+      }
+      if (changed) {
+        savedAnimeNotifier.value = List<AnimeModel>.unmodifiable(latest);
+        await _persistLocal(latest);
+      }
+    } catch (_) {}
   }
 
   /// 1. Optimistic UI: Дереу локалды тізімге қосып немесе өшіріп, интерфейсті лезде жаңартады.
@@ -112,7 +154,7 @@ class BookmarkManager {
 
   static void save(AnimeModel anime) {
     final cleanId = anime.id.trim();
-    if (cleanId.isEmpty) return;
+    if (!ApiService.isValidAnilistId(cleanId)) return;
 
     if (!isSaved(cleanId)) {
       // 1. Жергілікті күйді лезде жаңарту (Optimistic UI)

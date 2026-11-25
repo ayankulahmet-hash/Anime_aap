@@ -220,7 +220,7 @@ class WatchHistoryState extends ChangeNotifier {
                 final item = WatchProgressItem.fromJson(
                   Map<String, dynamic>.from(entry),
                 );
-                if (item.animeId.trim().isNotEmpty) {
+                if (ApiService.isValidAnilistId(item.animeId)) {
                   _items.add(item);
                 }
               } catch (_) {}
@@ -243,6 +243,7 @@ class WatchHistoryState extends ChangeNotifier {
         for (final local in _items) local.animeId: local,
       };
       for (final remote in remoteItems) {
+        if (!ApiService.isValidAnilistId(remote.animeId)) continue;
         final existing = merged[remote.animeId];
         if (existing == null) {
           merged[remote.animeId] = remote;
@@ -305,7 +306,7 @@ class WatchHistoryState extends ChangeNotifier {
     DateTime? updatedAt,
   }) async {
     final String cleanId = animeId.trim();
-    if (cleanId.isEmpty) return;
+    if (!ApiService.isValidAnilistId(cleanId)) return;
 
     final int safeEp = episodeNumber < 1 ? 1 : episodeNumber;
     final int safeDur = durationSeconds < 0 ? 0 : durationSeconds;
@@ -362,7 +363,7 @@ class WatchHistoryState extends ChangeNotifier {
     String? language,
   }) async {
     final String cleanId = animeId.trim();
-    if (cleanId.isEmpty) return;
+    if (!ApiService.isValidAnilistId(cleanId)) return;
     final int idx = _items.indexWhere((i) => i.animeId == cleanId);
     if (idx < 0) return;
 
@@ -379,7 +380,7 @@ class WatchHistoryState extends ChangeNotifier {
   /// Жеке анимені тарихтан өшіру.
   Future<void> removeFromHistory(String animeId) async {
     final String cleanId = animeId.trim();
-    if (cleanId.isEmpty) return;
+    if (!ApiService.isValidAnilistId(cleanId)) return;
     final int beforeLen = _items.length;
     _items.removeWhere((item) => item.animeId == cleanId);
     if (_items.length != beforeLen) {

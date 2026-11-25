@@ -141,13 +141,9 @@ class _MainShellState extends State<MainShell> {
         return ValueListenableBuilder<bool>(
           valueListenable: isPlayerRouteActiveNotifier,
           builder: (context, isPlayerActive, _) {
-            final double screenWidth = MediaQuery.sizeOf(context).width;
-            final bool isMobile = screenWidth < Responsive.mobileBreakpoint;
-            final bool isTablet =
-                screenWidth >= Responsive.mobileBreakpoint &&
-                screenWidth < Responsive.desktopBreakpoint;
-            final bool isDesktop =
-                screenWidth >= Responsive.desktopBreakpoint;
+            final bool isMobile = Responsive.isMobile(context);
+            final bool isTablet = Responsive.isTablet(context);
+            final bool isDesktop = Responsive.isDesktop(context);
 
             final bool isKeyboardVisible =
                 MediaQuery.viewInsetsOf(context).bottom > 0;

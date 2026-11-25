@@ -54,6 +54,17 @@ class ApiService {
   @visibleForTesting
   static bool disableNetworkSync = false;
 
+  /// Тек оң бүтін сан түріндегі `anilistId` жарамды кілт болып есептеледі.
+  static final RegExp _anilistIdPattern = RegExp(r'^[1-9]\d*$');
+
+  static bool isValidAnilistId(String? id) {
+    final clean = (id ?? '').trim();
+    return _anilistIdPattern.hasMatch(clean);
+  }
+
+  /// Желілік синхрондаудың өшірілгенін тексеруге арналған қауіпсіз геттер.
+  static bool get isNetworkSyncDisabled => disableNetworkSync;
+
   /// Ағымдағы платформа үшін REST API базалық URL-і.
   static String get baseUrl {
     final override = baseUrlOverride?.trim();
@@ -159,7 +170,7 @@ class ApiService {
   /// `GET /api/animes/:id`
   static Future<AnimeModel?> fetchAnimeById(String id) async {
     final cleanId = id.trim();
-    if (disableNetworkSync || cleanId.isEmpty) return null;
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
     try {
       final uri = Uri.parse('$baseUrl/animes/${Uri.encodeComponent(cleanId)}');
       final res =
@@ -254,11 +265,12 @@ class ApiService {
     AnimeModel anime, {
     String status = 'saved',
   }) async {
-    if (disableNetworkSync || anime.id.trim().isEmpty) return false;
+    final cleanId = anime.id.trim();
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return false;
     try {
       final uri = Uri.parse('$baseUrl/bookmarks');
       final payload = {
-        'animeId': anime.id,
+        'animeId': cleanId,
         'title': anime.title,
         'posterUrl': anime.posterUrl,
         'status': status,
@@ -281,7 +293,7 @@ class ApiService {
   /// `DELETE /api/bookmarks/:animeId`
   static Future<bool> removeBookmark(String animeId) async {
     final cleanId = animeId.trim();
-    if (disableNetworkSync || cleanId.isEmpty) return false;
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return false;
     try {
       final uri =
           Uri.parse('$baseUrl/bookmarks/${Uri.encodeComponent(cleanId)}');
@@ -313,11 +325,12 @@ class ApiService {
     AnimeModel anime, {
     bool? isSaved,
   }) async {
-    if (disableNetworkSync || anime.id.trim().isEmpty) return null;
+    final cleanId = anime.id.trim();
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
     try {
       final uri = Uri.parse('$baseUrl/bookmarks/toggle');
       final payload = {
-        'animeId': anime.id,
+        'animeId': cleanId,
         'title': anime.title,
         'posterUrl': anime.posterUrl,
         if (isSaved != null) 'isSaved': isSaved,
@@ -747,7 +760,7 @@ class ApiService {
     return const AuthApiResult(success: true, offline: true);
   }
 
-  /// `GET /api/animes/:id/episodes` — Бэкендтен барлық озвучкаларды (`dubs`) алу.
+  /// `GET /api/animes/:id/episodes` — Бэкендтен тек тексерілген (`verified` / `auto`) озвучкаларды алу.
   static Future<Map<String, dynamic>?> fetchAggregatedEpisodeDubs({
     required String animeId,
     int episodeNumber = 1,
@@ -755,9 +768,12 @@ class ApiService {
     String? englishTitle,
     String? romajiTitle,
     String? russianTitle,
+    int? year,
+    String? format,
+    int? totalEpisodes,
   }) async {
     final cleanId = animeId.trim();
-    if (disableNetworkSync || cleanId.isEmpty) return null;
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
     try {
       final query = <String, String>{
         'episode': '$episodeNumber',
@@ -766,15 +782,17 @@ class ApiService {
           'englishTitle': englishTitle!.trim(),
         if ((romajiTitle ?? '').trim().isNotEmpty)
           'romajiTitle': romajiTitle!.trim(),
-        if ((russianTitle ?? '').trim().isNotEmpty)
-          'russianTitle': russianTitle!.trim(),
+        if (year != null && year > 1900) 'year': '$year',
+        if ((format ?? '').trim().isNotEmpty) 'format': format!.trim(),
+        if (totalEpisodes != null && totalEpisodes > 0)
+          'totalEpisodes': '$totalEpisodes',
       };
       final uri = Uri.parse(
         '$baseUrl/animes/${Uri.encodeComponent(cleanId)}/episodes',
       ).replace(queryParameters: query);
       final res = await http
           .get(uri, headers: _jsonHeaders)
-          .timeout(const Duration(milliseconds: 3500));
+          .timeout(const Duration(seconds: 12));
       if (_checkBannedResponse(res)) return null;
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(utf8.decode(res.bodyBytes));
@@ -786,6 +804,92 @@ class ApiService {
       debugPrint('[ApiService] fetchAggregatedEpisodeDubs offline/error: $e');
     }
     return null;
+  }
+
+  /// `GET /api/stream/external?anilistId=...&episode=...&type=sub|dub`
+  /// Жапонша (Sub) немесе Ағылшынша (English Dub) CORS-сыз проксиленген ағынды тек `anilistId` арқылы алу.
+  static Future<Map<String, dynamic>?> fetchExternalStream({
+    required String animeId,
+    required String title,
+    String? englishTitle,
+    String? romajiTitle,
+    int? year,
+    String? format,
+    int? totalEpisodes,
+    int episode = 1,
+    required String type,
+  }) async {
+    final cleanId = animeId.trim();
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
+    final cleanTitle = title.trim();
+    final cleanEng = (englishTitle ?? '').trim();
+    final cleanRom = (romajiTitle ?? '').trim();
+
+    try {
+      final rawType = type.trim().toLowerCase();
+      final resolvedType = rawType == 'animevost'
+          ? 'animevost'
+          : ((rawType == 'dreamcast' || rawType == 'sovetromantica')
+              ? 'dreamcast'
+              : (rawType == 'dub' ? 'dub' : 'sub'));
+      final query = <String, String>{
+        'anilistId': cleanId,
+        'episode': '${episode < 1 ? 1 : episode}',
+        'type': resolvedType,
+        if (cleanTitle.isNotEmpty) 'title': cleanTitle,
+        if (cleanEng.isNotEmpty) 'englishTitle': cleanEng,
+        if (cleanRom.isNotEmpty) 'romajiTitle': cleanRom,
+        if (year != null && year > 1900) 'year': '$year',
+        if ((format ?? '').trim().isNotEmpty) 'format': format!.trim(),
+        if (totalEpisodes != null && totalEpisodes > 0)
+          'totalEpisodes': '$totalEpisodes',
+      };
+      final uri =
+          Uri.parse('$baseUrl/stream/external').replace(queryParameters: query);
+      final res = await http
+          .get(uri, headers: _jsonHeaders)
+          .timeout(const Duration(seconds: 12));
+      if (_checkBannedResponse(res)) return null;
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map && decoded['success'] == true) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] fetchExternalStream offline/error: $e');
+    }
+    return null;
+  }
+
+  /// `POST /api/report-mapping` — Қате видео сәйкестігі туралы шағым жіберу.
+  static Future<bool> reportWrongMapping({
+    required String anilistId,
+    required int episode,
+    required String voiceover,
+  }) async {
+    final cleanId = anilistId.trim();
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return false;
+    try {
+      final uri = Uri.parse('$baseUrl/report-mapping');
+      final res = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'anilistId': cleanId,
+              'episode': episode < 1 ? 1 : episode,
+              'voiceover':
+                  voiceover.trim().isNotEmpty ? voiceover.trim() : 'AniLibria',
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (_checkBannedResponse(res)) return false;
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (e) {
+      debugPrint('[ApiService] reportWrongMapping offline/error: $e');
+      return false;
+    }
   }
 
   /// `POST /api/analytics/watch` — Таңдалған озвучка мен қаралым аналитикасын сақтау.
@@ -880,412 +984,221 @@ class ApiService {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // 8. TMDB + FANART.TV 4K ARTWORK, TRANSPARENT PNG LOGO & EPISODE STILLS
+  // 8. CONFIRMED TMDB ARTWORK ENHANCEMENTS (STRICTLY BY ANILIST ID ONLY)
   // ─────────────────────────────────────────────────────────────────────────
   static final Map<String, AnimeArtworkData> _artworkCache = {};
   static final Map<String, Future<AnimeArtworkData?>> _artworkInFlight = {};
 
-  static const String _fallbackTmdbKey = '0116d8857b2750b234ce67ebc2fd0c42';
-  static const String _fallbackFanartKey = '3ea3847c9b4976b62e9e18eda9707b5a';
+  static const String _tmdbImgBase = 'https://image.tmdb.org/t/p/';
 
-  static AnimeArtworkData? getCachedArtwork(String animeId, {String? title}) {
-    final cleanId = animeId.trim();
-    if (cleanId.isNotEmpty && _artworkCache.containsKey(cleanId)) {
-      return _artworkCache[cleanId];
+  static bool isTmdbImageUrl(String? url) {
+    final s = (url ?? '').trim();
+    return s.startsWith(_tmdbImgBase) && s.length > _tmdbImgBase.length + 4;
+  }
+
+  static bool isFanartImageUrl(String? url) {
+    final s = (url ?? '').trim().toLowerCase();
+    return s.contains('fanart.tv/');
+  }
+
+  /// Вебте (`kIsWeb`) Fanart.tv мөлдір PNG логотиптері CORS-пен бұғатталмас үшін `/api/image-proxy` арқылы өткізеді.
+  /// TMDB резерв логотиптері тікелей қайтарылады.
+  static String webSafeLogoUrl(String? rawUrl) {
+    final trimmed = (rawUrl ?? '').trim();
+    if (trimmed.isEmpty) return '';
+    if (!kIsWeb) return trimmed;
+    if (trimmed.contains('/api/image-proxy') || trimmed.contains('/api/proxy')) {
+      return trimmed;
     }
-    final cleanTitle = (title ?? '').trim().toLowerCase();
-    if (cleanTitle.isNotEmpty && _artworkCache.containsKey(cleanTitle)) {
-      return _artworkCache[cleanTitle];
+    if (isFanartImageUrl(trimmed)) {
+      return '$baseUrl/image-proxy?url=${Uri.encodeComponent(trimmed)}';
+    }
+    return trimmed;
+  }
+
+  static AnimeArtworkData? getCachedArtwork(
+    String animeId, {
+    String? title,
+    int seasonNumber = 1,
+  }) {
+    final cleanId = animeId.trim();
+    if (!isValidAnilistId(cleanId)) return null;
+    final cached = _artworkCache[cleanId];
+    if (cached != null && cached.hasAnyVisual) {
+      return cached;
     }
     return null;
   }
 
-  /// `GET /api/animes/:id/artwork?title=...` — Бэкендтен (немесе резервтік TMDB + Fanart.tv API-ден)
-  /// 4K `backdropUrl`, мөлдір PNG `logoUrl`, `posterUrl` (`w780`), `rating` және алғашқы 3 серияның
-  /// HD кадрларын (`episodeStills`) алу.
+  /// `GET /api/animes/:id/artwork` — `anilistId` бойынша TMDB 4K фон/постер,
+  /// ТЕК Fanart.tv мөлдір PNG логотипі және TMDB серия кадрларын (`w780`) алу.
   static Future<AnimeArtworkData?> fetchAnimeArtwork({
     required String animeId,
     String? title,
     String? englishTitle,
     String? romajiTitle,
     String? russianTitle,
+    int seasonNumber = 1,
     bool forceRefresh = false,
   }) async {
     final cleanId = animeId.trim();
-    final primaryTitle = [
-      englishTitle,
-      romajiTitle,
-      title,
-      russianTitle,
-    ]
-        .where((s) => s != null && s.trim().isNotEmpty)
-        .map((s) => s!.trim())
-        .firstOrNull ??
-        '';
+    if (!isValidAnilistId(cleanId)) return null;
 
-    final cacheKey =
-        cleanId.isNotEmpty ? cleanId : primaryTitle.toLowerCase();
-    if (cacheKey.isEmpty) return null;
-
-    if (!forceRefresh && _artworkCache.containsKey(cacheKey)) {
-      return _artworkCache[cacheKey];
+    if (!forceRefresh && _artworkCache.containsKey(cleanId)) {
+      final cached = _artworkCache[cleanId]!;
+      if ((cached.hasTmdbBackdrop || cached.hasTmdbPoster) &&
+          (cached.episodeStills.isNotEmpty || cached.logoUrl.isNotEmpty)) {
+        return cached;
+      }
     }
 
-    if (!forceRefresh && _artworkInFlight.containsKey(cacheKey)) {
-      return _artworkInFlight[cacheKey];
+    final inflightKey = 'full:$cleanId';
+    if (!forceRefresh && _artworkInFlight.containsKey(inflightKey)) {
+      return _artworkInFlight[inflightKey];
     }
 
     final future = _resolveAnimeArtworkInternal(
       cleanId: cleanId,
-      cacheKey: cacheKey,
       title: title,
       englishTitle: englishTitle,
       romajiTitle: romajiTitle,
-      russianTitle: russianTitle,
       forceRefresh: forceRefresh,
     );
-    _artworkInFlight[cacheKey] = future;
+    _artworkInFlight[inflightKey] = future;
     try {
       final result = await future;
       if (result != null && result.hasAnyVisual) {
-        _artworkCache[cacheKey] = result;
-        if (cleanId.isNotEmpty) {
-          _artworkCache[cleanId] = result;
-        }
-        if (primaryTitle.isNotEmpty) {
-          _artworkCache[primaryTitle.toLowerCase()] = result;
-        }
+        _artworkCache[cleanId] = result;
       }
       return result;
     } finally {
-      _artworkInFlight.remove(cacheKey);
+      _artworkInFlight.remove(inflightKey);
     }
   }
 
-  static Future<AnimeArtworkData?> _resolveAnimeArtworkInternal({
-    required String cleanId,
-    required String cacheKey,
-    String? title,
-    String? englishTitle,
-    String? romajiTitle,
-    String? russianTitle,
-    bool forceRefresh = false,
+  /// Барлық карточкалар мен Hero-баннерлер үшін TMDB постер/фон және Fanart.tv логотиптерін ПАРАЛЛЕЛЬ пакетпен (`POST /api/artwork/batch`) алу.
+  static Future<Map<String, AnimeArtworkData>> fetchBatchAnimeArtwork(
+    List<AnimeModel> items, {
+    bool lightweight = true,
   }) async {
-    // 1. Алдымен Node.js бэкендтегі GET /api/animes/:id/artwork маршрутын шақырамыз (db.json кэшімен)
-    if (!disableNetworkSync) {
-      try {
-        final targetId = cleanId.isNotEmpty ? cleanId : '0';
-        final query = <String, String>{
-          if ((title ?? '').trim().isNotEmpty) 'title': title!.trim(),
-          if ((englishTitle ?? '').trim().isNotEmpty)
-            'englishTitle': englishTitle!.trim(),
-          if ((romajiTitle ?? '').trim().isNotEmpty)
-            'romajiTitle': romajiTitle!.trim(),
-          if ((russianTitle ?? '').trim().isNotEmpty)
-            'russianTitle': russianTitle!.trim(),
-          if (forceRefresh) 'refresh': 'true',
-        };
-        final uri = Uri.parse(
-          '$baseUrl/animes/${Uri.encodeComponent(targetId)}/artwork',
-        ).replace(queryParameters: query.isEmpty ? null : query);
+    final Map<String, AnimeArtworkData> resolved = {};
+    if (items.isEmpty) return resolved;
 
-        final res = await http
-            .get(uri, headers: _jsonHeaders)
-            .timeout(const Duration(seconds: 6));
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          final decoded = jsonDecode(utf8.decode(res.bodyBytes));
-          if (decoded is Map) {
-            final map = Map<String, dynamic>.from(decoded);
-            final payload = map['data'] is Map
-                ? Map<String, dynamic>.from(map['data'] as Map)
-                : map;
-            final parsed = AnimeArtworkData.fromJson(payload, fallbackId: cleanId);
-            if (parsed.hasAnyVisual) {
-              return parsed;
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('[ApiService] Backend /artwork offline, using direct TMDB+Fanart fallback: $e');
+    final List<AnimeModel> uncached = [];
+    final Set<String> seenIds = {};
+
+    for (final anime in items) {
+      final id = anime.id.trim();
+      if (!isValidAnilistId(id) || !seenIds.add(id)) continue;
+      final cached = getCachedArtwork(id);
+      if (cached != null &&
+          (cached.hasTmdbBackdrop || cached.hasTmdbPoster) &&
+          (lightweight ||
+              cached.logoUrl.isNotEmpty ||
+              cached.episodeStills.isNotEmpty)) {
+        resolved[id] = cached;
+      } else {
+        uncached.add(anime);
       }
     }
 
-    // 2. Егер локалды бэкенд өшіп тұрса, тікелей TMDB + Fanart.tv API арқылы дәл сол логикамен тартамыз
-    if (disableNetworkSync) return null;
+    if (uncached.isEmpty || disableNetworkSync) return resolved;
+
     try {
-      return await _fetchDirectTmdbAndFanart(
-        animeId: cleanId,
-        rawTitles: [
-          englishTitle,
-          romajiTitle,
-          title,
-          russianTitle,
-        ].whereType<String>().toList(),
-      );
-    } catch (e) {
-      debugPrint('[ApiService] Direct TMDB+Fanart fallback error: $e');
-      return null;
-    }
-  }
+      final payloadItems = uncached
+          .map((a) => {
+                'id': a.id.trim(),
+                if (a.title.trim().isNotEmpty) 'title': a.title.trim(),
+                if (a.englishTitle.trim().isNotEmpty)
+                  'englishTitle': a.englishTitle.trim(),
+                if (a.romajiTitle.trim().isNotEmpty)
+                  'romajiTitle': a.romajiTitle.trim(),
+              })
+          .toList();
 
-  static List<String> _buildArtworkSearchCandidates(List<String> rawTitles) {
-    final seen = <String>{};
-    final out = <String>[];
-    void addCandidate(String s) {
-      final clean = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (clean.length < 2) return;
-      final key = clean.toLowerCase();
-      if (seen.add(key)) out.add(clean);
-    }
-
-    for (final raw in rawTitles) {
-      if (raw.trim().isEmpty) continue;
-      addCandidate(raw);
-      final stripped = raw
-          .replaceAll(
-            RegExp(r'\b(?:season|part|cour)\s*\d+\b', caseSensitive: false),
-            '',
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/artwork/batch'),
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'items': payloadItems,
+              'lightweight': lightweight,
+            }),
           )
-          .replaceAll(
-            RegExp(r'\b\d+(?:st|nd|rd|th)\s+season\b', caseSensitive: false),
-            '',
-          )
-          .replaceAll(RegExp(r'[:\-–—]\s*$'), '')
-          .trim();
-      if (stripped.isNotEmpty && stripped != raw) {
-        addCandidate(stripped);
-      }
-      if (raw.contains(':')) {
-        final prefix = raw.split(':').first.trim();
-        if (prefix.length >= 3) addCandidate(prefix);
-      }
-    }
-    return out;
-  }
+          .timeout(const Duration(seconds: 12));
 
-  static Future<AnimeArtworkData?> _fetchDirectTmdbAndFanart({
-    required String animeId,
-    required List<String> rawTitles,
-  }) async {
-    final candidates = _buildArtworkSearchCandidates(rawTitles);
-    if (candidates.isEmpty) return null;
-
-    Map<String, dynamic>? bestMatch;
-    String mediaType = 'tv';
-
-    for (final query in candidates) {
-      final tvUri = Uri.parse(
-        'https://api.themoviedb.org/3/search/tv'
-        '?api_key=$_fallbackTmdbKey'
-        '&query=${Uri.encodeQueryComponent(query)}'
-        '&include_adult=false',
-      );
-      final tvRes = await http
-          .get(tvUri)
-          .timeout(const Duration(milliseconds: 3500));
-      if (tvRes.statusCode == 200) {
-        final body = jsonDecode(utf8.decode(tvRes.bodyBytes));
-        final results = (body is Map && body['results'] is List)
-            ? (body['results'] as List).whereType<Map>().toList()
-            : const <Map>[];
-        if (results.isNotEmpty) {
-          // Prefer animation genre (16)
-          final anim = results.firstWhere(
-            (r) =>
-                (r['genre_ids'] is List) &&
-                (r['genre_ids'] as List).contains(16),
-            orElse: () => results.first,
-          );
-          bestMatch = Map<String, dynamic>.from(anim);
-          mediaType = 'tv';
-          break;
-        }
-      }
-    }
-
-    if (bestMatch == null) return null;
-    final int? tmdbId = (bestMatch['id'] is num)
-        ? (bestMatch['id'] as num).toInt()
-        : int.tryParse('${bestMatch['id']}');
-    if (tmdbId == null) return null;
-
-    final String tmdbBackdrop =
-        (bestMatch['backdrop_path'] ?? '').toString().trim().isNotEmpty
-            ? 'https://image.tmdb.org/t/p/original${bestMatch['backdrop_path']}'
-            : '';
-    final String tmdbPoster =
-        (bestMatch['poster_path'] ?? '').toString().trim().isNotEmpty
-            ? 'https://image.tmdb.org/t/p/w780${bestMatch['poster_path']}'
-            : '';
-    final double rating = (bestMatch['vote_average'] is num)
-        ? double.parse(
-            (bestMatch['vote_average'] as num).toDouble().toStringAsFixed(1),
-          )
-        : 0.0;
-
-    final extFuture = http
-        .get(
-          Uri.parse(
-            'https://api.themoviedb.org/3/$mediaType/$tmdbId/external_ids?api_key=$_fallbackTmdbKey',
-          ),
-        )
-        .timeout(const Duration(milliseconds: 3500));
-    final imgFuture = http
-        .get(
-          Uri.parse(
-            'https://api.themoviedb.org/3/$mediaType/$tmdbId/images?api_key=$_fallbackTmdbKey&include_image_language=en,ja,ru,null',
-          ),
-        )
-        .timeout(const Duration(milliseconds: 3500));
-    final seasonFuture = http
-        .get(
-          Uri.parse(
-            'https://api.themoviedb.org/3/tv/$tmdbId/season/1?api_key=$_fallbackTmdbKey',
-          ),
-        )
-        .timeout(const Duration(milliseconds: 3500));
-
-    int? tvdbId;
-    Map<String, dynamic>? imgData;
-    Map<String, dynamic>? seasonData;
-
-    try {
-      final extRes = await extFuture;
-      if (extRes.statusCode == 200) {
-        final decoded = jsonDecode(utf8.decode(extRes.bodyBytes));
-        if (decoded is Map && decoded['tvdb_id'] != null) {
-          tvdbId = (decoded['tvdb_id'] is num)
-              ? (decoded['tvdb_id'] as num).toInt()
-              : int.tryParse('${decoded['tvdb_id']}');
-        }
-      }
-    } catch (_) {}
-
-    try {
-      final imgRes = await imgFuture;
-      if (imgRes.statusCode == 200) {
-        final decoded = jsonDecode(utf8.decode(imgRes.bodyBytes));
-        if (decoded is Map) imgData = Map<String, dynamic>.from(decoded);
-      }
-    } catch (_) {}
-
-    try {
-      final seasonRes = await seasonFuture;
-      if (seasonRes.statusCode == 200) {
-        final decoded = jsonDecode(utf8.decode(seasonRes.bodyBytes));
-        if (decoded is Map) seasonData = Map<String, dynamic>.from(decoded);
-      }
-    } catch (_) {}
-
-    String fanartLogo = '';
-    String fanartBackdrop = '';
-    if (tvdbId != null && tvdbId > 0) {
-      try {
-        final fanartRes = await http
-            .get(
-              Uri.parse(
-                'https://webservice.fanart.tv/v3/tv/$tvdbId?api_key=$_fallbackFanartKey',
-              ),
-            )
-            .timeout(const Duration(milliseconds: 3500));
-        if (fanartRes.statusCode == 200) {
-          final fanartJson = jsonDecode(utf8.decode(fanartRes.bodyBytes));
-          if (fanartJson is Map) {
-            final logos = <Map>[
-              if (fanartJson['hdtvlogo'] is List)
-                ...(fanartJson['hdtvlogo'] as List).whereType<Map>(),
-              if (fanartJson['clearlogo'] is List)
-                ...(fanartJson['clearlogo'] as List).whereType<Map>(),
-            ];
-            if (logos.isNotEmpty) {
-              logos.sort((a, b) {
-                int langScore(String? l) {
-                  final s = (l ?? '').toLowerCase();
-                  if (s == 'en') return 3;
-                  if (s == 'ja' || s == 'jp') return 2;
-                  return 1;
-                }
-
-                final diff =
-                    langScore(b['lang']?.toString()) -
-                    langScore(a['lang']?.toString());
-                if (diff != 0) return diff;
-                final likesA = int.tryParse('${a['likes'] ?? 0}') ?? 0;
-                final likesB = int.tryParse('${b['likes'] ?? 0}') ?? 0;
-                return likesB.compareTo(likesA);
-              });
-              fanartLogo = (logos.first['url'] ?? '').toString().trim();
-            }
-
-            if (fanartJson['showbackground'] is List) {
-              final bgs = (fanartJson['showbackground'] as List)
-                  .whereType<Map>()
-                  .toList();
-              if (bgs.isNotEmpty) {
-                fanartBackdrop = (bgs.first['url'] ?? '').toString().trim();
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map && decoded['data'] is Map) {
+          final dataMap = Map<String, dynamic>.from(decoded['data'] as Map);
+          for (final anime in uncached) {
+            final id = anime.id.trim();
+            final rawEntry = dataMap[id];
+            if (rawEntry is Map) {
+              final parsed = AnimeArtworkData.fromJson(
+                Map<String, dynamic>.from(rawEntry),
+                fallbackId: id,
+              );
+              if (parsed.hasAnyVisual) {
+                resolved[id] = parsed;
+                _artworkCache[id] = parsed;
               }
             }
           }
         }
-      } catch (_) {}
-    }
-
-    String tmdbLogo = '';
-    if (imgData != null && imgData['logos'] is List) {
-      final logos = (imgData['logos'] as List)
-          .whereType<Map>()
-          .where(
-            (l) =>
-                (l['file_path'] ?? '').toString().isNotEmpty &&
-                !(l['file_path'] ?? '').toString().toLowerCase().endsWith('.svg'),
-          )
-          .toList();
-      if (logos.isNotEmpty) {
-        tmdbLogo =
-            'https://image.tmdb.org/t/p/original${logos.first['file_path']}';
       }
+    } catch (e) {
+      debugPrint('[ApiService] Backend /artwork/batch offline: $e');
     }
 
-    final List<AnimeEpisodeStill> stillItems = [];
-    if (seasonData != null && seasonData['episodes'] is List) {
-      final eps = (seasonData['episodes'] as List).whereType<Map>();
-      for (final ep in eps) {
-        final sp = (ep['still_path'] ?? '').toString().trim();
-        if (sp.isEmpty) continue;
-        final epNum = (ep['episode_number'] is num)
-            ? (ep['episode_number'] as num).toInt()
-            : (stillItems.length + 1);
-        final epTitle = (ep['name'] ?? 'Episode $epNum').toString().trim();
-        final epVote = (ep['vote_average'] is num)
-            ? (ep['vote_average'] as num).toDouble()
-            : rating;
-        stillItems.add(
-          AnimeEpisodeStill(
-            episodeNumber: epNum,
-            title: epTitle,
-            stillUrl: 'https://image.tmdb.org/t/p/w1280$sp',
-            voteAverage: epVote,
-          ),
-        );
-        if (stillItems.length >= 3) break;
+    return resolved;
+  }
+
+  static Future<AnimeArtworkData?> _resolveAnimeArtworkInternal({
+    required String cleanId,
+    String? title,
+    String? englishTitle,
+    String? romajiTitle,
+    bool forceRefresh = false,
+  }) async {
+    if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
+    try {
+      final query = <String, String>{
+        if (forceRefresh) 'refresh': 'true',
+        if ((title ?? '').trim().isNotEmpty) 'title': title!.trim(),
+        if ((englishTitle ?? '').trim().isNotEmpty)
+          'englishTitle': englishTitle!.trim(),
+        if ((romajiTitle ?? '').trim().isNotEmpty)
+          'romajiTitle': romajiTitle!.trim(),
+      };
+      final uri = Uri.parse(
+        '$baseUrl/animes/${Uri.encodeComponent(cleanId)}/artwork',
+      ).replace(queryParameters: query.isEmpty ? null : query);
+
+      final res = await http
+          .get(uri, headers: _jsonHeaders)
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map) {
+          final map = Map<String, dynamic>.from(decoded);
+          final payload = map['data'] is Map
+              ? Map<String, dynamic>.from(map['data'] as Map)
+              : map;
+          final parsed = AnimeArtworkData.fromJson(payload, fallbackId: cleanId);
+          if (parsed.hasAnyVisual) {
+            return parsed;
+          }
+        }
       }
+    } catch (e) {
+      debugPrint('[ApiService] Backend /artwork offline: $e');
     }
-
-    return AnimeArtworkData(
-      animeId: animeId,
-      tmdbId: tmdbId,
-      tvdbId: tvdbId,
-      logoUrl: fanartLogo.isNotEmpty ? fanartLogo : tmdbLogo,
-      backdropUrl: fanartBackdrop.isNotEmpty ? fanartBackdrop : tmdbBackdrop,
-      posterUrl: tmdbPoster,
-      rating: rating,
-      episodeStills: stillItems.map((e) => e.stillUrl).toList(),
-      episodeStillItems: stillItems,
-    );
+    return null;
   }
 }
 
-/// Серияның HD кадры (TMDB `/tv/{tmdb_id}/season/1` still_path)
+/// Серияның HD кадры (TMDB `/tv/{tmdb_id}/season/{n}` still_path -> w780)
 class AnimeEpisodeStill {
   final int episodeNumber;
   final String title;
@@ -1316,14 +1229,14 @@ class AnimeEpisodeStill {
         .toString()
         .trim();
     final String resolvedUrl = rawUrl.startsWith('/')
-        ? 'https://image.tmdb.org/t/p/w1280$rawUrl'
+        ? 'https://image.tmdb.org/t/p/w780$rawUrl'
         : rawUrl;
     return AnimeEpisodeStill(
       episodeNumber: epNum,
       title: (json['title'] ?? json['name'] ?? 'Episode $epNum')
           .toString()
           .trim(),
-      stillUrl: resolvedUrl,
+      stillUrl: ApiService.isTmdbImageUrl(resolvedUrl) ? resolvedUrl : '',
       overview: (json['overview'] ?? '').toString().trim(),
       voteAverage: (json['voteAverage'] is num)
           ? (json['voteAverage'] as num).toDouble()
@@ -1333,11 +1246,18 @@ class AnimeEpisodeStill {
   }
 }
 
-/// `/api/animes/:id/artwork` қайтаратын 4K арт-деректер моделі
+/// `/api/animes/:id/artwork` қайтаратын тек TMDB арт-деректер + маусымдар моделі
 class AnimeArtworkData {
   final String animeId;
   final int? tmdbId;
   final int? tvdbId;
+  final int seasonNumber;
+  final String seasonName;
+  final String seasonOverview;
+  final int episodeCount;
+  final List<AnimeSeasonItem> seasons;
+  final List<String> backdrops;
+  final bool tmdbConfirmed;
   final String logoUrl;
   final String backdropUrl;
   final String posterUrl;
@@ -1349,6 +1269,13 @@ class AnimeArtworkData {
     required this.animeId,
     this.tmdbId,
     this.tvdbId,
+    this.seasonNumber = 1,
+    this.seasonName = '',
+    this.seasonOverview = '',
+    this.episodeCount = 0,
+    this.seasons = const [],
+    this.backdrops = const [],
+    this.tmdbConfirmed = false,
     this.logoUrl = '',
     this.backdropUrl = '',
     this.posterUrl = '',
@@ -1357,10 +1284,18 @@ class AnimeArtworkData {
     this.episodeStillItems = const [],
   });
 
+  bool get hasTmdbBackdrop => ApiService.isTmdbImageUrl(backdropUrl);
+
+  bool get hasTmdbPoster => ApiService.isTmdbImageUrl(posterUrl);
+
+  bool get hasConfirmedTmdbBackdrop => hasTmdbBackdrop;
+
+  bool get hasStrictTmdbPosterAndBackdrop => hasTmdbBackdrop && hasTmdbPoster;
+
   bool get hasAnyVisual =>
-      backdropUrl.trim().isNotEmpty ||
+      hasTmdbBackdrop ||
+      hasTmdbPoster ||
       logoUrl.trim().isNotEmpty ||
-      posterUrl.trim().isNotEmpty ||
       episodeStills.isNotEmpty;
 
   factory AnimeArtworkData.fromJson(
@@ -1378,7 +1313,7 @@ class AnimeArtworkData {
             Map<String, dynamic>.from(raw),
             fallbackEpisodeNumber: idx,
           );
-          if (parsed.stillUrl.isNotEmpty) {
+          if (ApiService.isTmdbImageUrl(parsed.stillUrl)) {
             items.add(parsed);
           }
         }
@@ -1391,24 +1326,26 @@ class AnimeArtworkData {
       for (final raw in json['episodeStills'] as List) {
         if (raw is String && raw.trim().isNotEmpty) {
           final url = raw.trim().startsWith('/')
-              ? 'https://image.tmdb.org/t/p/w1280${raw.trim()}'
+              ? 'https://image.tmdb.org/t/p/w780${raw.trim()}'
               : raw.trim();
-          stills.add(url);
-          if (items.length < stills.length) {
-            items.add(
-              AnimeEpisodeStill(
-                episodeNumber: idx,
-                title: 'Episode $idx',
-                stillUrl: url,
-              ),
-            );
+          if (ApiService.isTmdbImageUrl(url)) {
+            stills.add(url);
+            if (items.length < stills.length) {
+              items.add(
+                AnimeEpisodeStill(
+                  episodeNumber: idx,
+                  title: 'Episode $idx',
+                  stillUrl: url,
+                ),
+              );
+            }
           }
         } else if (raw is Map) {
           final parsed = AnimeEpisodeStill.fromJson(
             Map<String, dynamic>.from(raw),
             fallbackEpisodeNumber: idx,
           );
-          if (parsed.stillUrl.isNotEmpty) {
+          if (ApiService.isTmdbImageUrl(parsed.stillUrl)) {
             stills.add(parsed.stillUrl);
             if (!items.any((e) => e.stillUrl == parsed.stillUrl)) {
               items.add(parsed);
@@ -1423,17 +1360,77 @@ class AnimeArtworkData {
       stills.addAll(items.map((e) => e.stillUrl));
     }
 
+    final resolvedAnimeId = (json['animeId'] ?? fallbackId).toString().trim();
+    final List<AnimeSeasonItem> parsedSeasons = [];
+    if (json['seasons'] is List) {
+      for (final raw in json['seasons'] as List) {
+        if (raw is! Map) continue;
+        final sNum = (raw['seasonNumber'] is num)
+            ? (raw['seasonNumber'] as num).toInt()
+            : int.tryParse('${raw['seasonNumber'] ?? raw['season_number'] ?? 0}') ?? 0;
+        final epCount = (raw['episodeCount'] is num)
+            ? (raw['episodeCount'] as num).toInt()
+            : int.tryParse('${raw['episodeCount'] ?? raw['episode_count'] ?? 0}') ?? 0;
+        if (sNum < 1 || epCount <= 0) continue;
+        final sBg = (raw['backdropUrl'] ?? '').toString().trim();
+        final sPoster = (raw['posterUrl'] ?? '').toString().trim();
+        parsedSeasons.add(
+          AnimeSeasonItem(
+            id: resolvedAnimeId,
+            title: (raw['name'] ?? '').toString().trim(),
+            seasonNumber: sNum,
+            episodeCount: epCount,
+            backdropUrl: ApiService.isTmdbImageUrl(sBg) ? sBg : '',
+            posterUrl: ApiService.isTmdbImageUrl(sPoster) ? sPoster : '',
+            overview: (raw['overview'] ?? '').toString().trim(),
+            isTmdbSeason: true,
+          ),
+        );
+      }
+      parsedSeasons.sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+    }
+
+    final List<String> parsedBackdrops = (json['backdrops'] is List)
+        ? (json['backdrops'] as List)
+            .whereType<String>()
+            .map((u) => u.trim())
+            .where((u) => ApiService.isTmdbImageUrl(u))
+            .toList()
+        : const <String>[];
+
+    final rawBackdrop = (json['backdropUrl'] ?? '').toString().trim();
+    final rawPoster = (json['posterUrl'] ?? '').toString().trim();
+    final int parsedSeasonNum = (json['seasonNumber'] is num)
+        ? (json['seasonNumber'] as num).toInt()
+        : (int.tryParse('${json['seasonNumber'] ?? 1}') ?? 1);
+    final int parsedEpCount = (json['episodeCount'] is num)
+        ? (json['episodeCount'] as num).toInt()
+        : (int.tryParse('${json['episodeCount'] ?? 0}') ?? 0);
+
+    final bool confirmed = json['tmdbConfirmed'] == true ||
+        json['hasTmdbArtwork'] == true ||
+        ApiService.isTmdbImageUrl(rawBackdrop) ||
+        ApiService.isTmdbImageUrl(rawPoster);
+    final String rawLogo = (json['logoUrl'] ?? '').toString().trim();
+
     return AnimeArtworkData(
-      animeId: (json['animeId'] ?? fallbackId).toString().trim(),
+      animeId: resolvedAnimeId,
       tmdbId: (json['tmdbId'] is num)
           ? (json['tmdbId'] as num).toInt()
           : int.tryParse('${json['tmdbId'] ?? ''}'),
       tvdbId: (json['tvdbId'] is num)
           ? (json['tvdbId'] as num).toInt()
           : int.tryParse('${json['tvdbId'] ?? ''}'),
-      logoUrl: (json['logoUrl'] ?? '').toString().trim(),
-      backdropUrl: (json['backdropUrl'] ?? '').toString().trim(),
-      posterUrl: (json['posterUrl'] ?? '').toString().trim(),
+      seasonNumber: parsedSeasonNum < 0 ? 1 : parsedSeasonNum,
+      seasonName: (json['seasonName'] ?? '').toString().trim(),
+      seasonOverview: (json['seasonOverview'] ?? '').toString().trim(),
+      episodeCount: parsedEpCount,
+      seasons: parsedSeasons,
+      backdrops: parsedBackdrops,
+      tmdbConfirmed: confirmed,
+      logoUrl: rawLogo,
+      backdropUrl: ApiService.isTmdbImageUrl(rawBackdrop) ? rawBackdrop : '',
+      posterUrl: ApiService.isTmdbImageUrl(rawPoster) ? rawPoster : '',
       rating: (json['rating'] is num)
           ? (json['rating'] as num).toDouble()
           : (double.tryParse('${json['rating'] ?? 0}') ?? 0.0),

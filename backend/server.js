@@ -1,15 +1,40 @@
 'use strict';
 
+const dns = require('dns');
+if (typeof dns.setDefaultResultOrder === 'function') {
+  dns.setDefaultResultOrder('ipv4first');
+}
+
 require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 
+const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
 
 const { getDb, mutateDb, sanitizeUser, findUserByIdentifier } = require('./src/db');
+const { initIdBridge, isValidAnilistId } = require('./src/id_bridge');
+const {
+  resolvePlaybackMapping,
+  evaluateStrictPlayback,
+} = require('./src/mapping_service');
 const { aggregateEpisodeDubs } = require('./src/aggregator');
-const { resolveAnimeArtwork } = require('./src/artwork');
+const { fetchAnimeVostEpisode } = require('./src/animevost');
+const { fetchDreamCastEpisode } = require('./src/dreamcast');
+const { fetchAllAnimeEpisodeStream } = require('./src/allanime');
+const {
+  resolveAniZoneBySlug,
+  resolveExternalAnimeStream,
+  handleGeneralProxy,
+  handleHlsProxy,
+  handleSubtitleProxy,
+} = require('./src/external_stream');
+const {
+  isTmdbImageUrl,
+  resolveAnimeArtwork,
+  resolveBatchAnimeArtwork,
+} = require('./src/artwork');
 const {
   noCacheHeaders,
   extractCallerIdentity,
@@ -20,21 +45,68 @@ const {
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Global CORS middleware for Chrome / Flutter Web (including OPTIONS preflight)
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader(
+    'Access-Control-Allow-Methods',
+    'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS',
+  );
+  const reqHeaders = req.headers['access-control-request-headers'];
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    reqHeaders
+      ? `Content-Type, Authorization, Range, Cache-Control, Accept, X-User-Email, X-User-Id, ${reqHeaders}`
+      : 'Content-Type, Authorization, Range, Cache-Control, Accept, Origin, X-Requested-With, X-User-Email, X-User-Id',
+  );
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Length, Content-Range, Accept-Ranges, Content-Type',
+  );
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  return next();
+});
+
 app.use(
   cors({
     origin: '*',
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',
       'Accept',
+      'Cache-Control',
+      'Range',
+      'Origin',
+      'X-Requested-With',
       'X-User-Email',
       'X-User-Id',
+    ],
+    exposedHeaders: [
+      'Content-Length',
+      'Content-Range',
+      'Accept-Ranges',
+      'Content-Type',
     ],
   }),
 );
 app.use(express.json({ limit: '4mb' }));
 app.use('/public', express.static(path.join(__dirname, 'public')));
+
+// 100% CORS-free general Media / Image / HLS & Subtitle Proxy (registered before analytics/no-cache middleware)
+app.options('/api/proxy', handleGeneralProxy);
+app.head('/api/proxy', handleGeneralProxy);
+app.get('/api/proxy', handleGeneralProxy);
+app.options('/api/image-proxy', handleGeneralProxy);
+app.head('/api/image-proxy', handleGeneralProxy);
+app.get('/api/image-proxy', handleGeneralProxy);
+app.options('/api/proxy/hls', handleHlsProxy);
+app.head('/api/proxy/hls', handleHlsProxy);
+app.get('/api/proxy/hls', handleHlsProxy);
+app.options('/api/proxy/subtitle', handleSubtitleProxy);
+app.get('/api/proxy/subtitle', handleSubtitleProxy);
 
 // API security, no-cache & traffic tracking
 app.use('/api', noCacheHeaders, enforceNotBanned, trackTraffic);
@@ -354,9 +426,9 @@ app.get('/api/users', (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// 2. ANIME CATALOG CRUD
+// 2. ANIME CATALOG CRUD (STRICT TMDB IMAGES ONLY)
 // ---------------------------------------------------------------------------
-app.get('/api/animes', (req, res) => {
+app.get('/api/animes', async (req, res) => {
   const db = getDb();
   let list = db.animes.slice();
 
@@ -379,11 +451,9 @@ app.get('/api/animes', (req, res) => {
   if (searchFilter) {
     list = list.filter((a) => {
       const hay = [
-        a.title,
         a.englishTitle,
+        a.title,
         a.romajiTitle,
-        a.titleRu,
-        a.titleKk,
         a.studio,
       ]
         .filter(Boolean)
@@ -393,6 +463,64 @@ app.get('/api/animes', (req, res) => {
     });
   }
 
+  // Resolve TMDB posters/backdrops + Fanart.tv logos for ALL catalog animes (AniList image only as null fallback)
+  try {
+    const artMap = await resolveBatchAnimeArtwork({
+      db,
+      mutateDb,
+      items: list,
+      lightweight: true,
+    });
+    list = list
+      .filter((a) => isValidAnilistId(a.id))
+      .map((a) => {
+        const cleanId = String(a.id).trim();
+        const art = artMap[cleanId];
+        const cleanEnglish = String(a.englishTitle || '').trim();
+        const cleanRomaji = String(a.romajiTitle || '').trim();
+        const cleanTitle = cleanEnglish || cleanRomaji || String(a.title || '').trim();
+        const tmdbPoster = isTmdbImageUrl(art?.posterUrl)
+          ? art.posterUrl
+          : isTmdbImageUrl(a.posterUrl)
+            ? a.posterUrl
+            : a.posterUrl || '';
+        const tmdbBackdrop = isTmdbImageUrl(art?.backdropUrl)
+          ? art.backdropUrl
+          : isTmdbImageUrl(a.backdropUrl)
+            ? a.backdropUrl
+            : a.coverUrl || tmdbPoster;
+        const fanartLogo =
+          art?.logoUrl && String(art.logoUrl).includes('fanart.tv')
+            ? art.logoUrl
+            : a.logoUrl && String(a.logoUrl).includes('fanart.tv')
+              ? a.logoUrl
+              : '';
+        const out = {
+          ...a,
+          id: cleanId,
+          title: cleanTitle,
+          englishTitle: cleanEnglish || cleanTitle,
+          romajiTitle: cleanRomaji || cleanTitle,
+          tmdbId: art?.tmdbId || a.tmdbId || null,
+          tvdbId: art?.tvdbId || a.tvdbId || null,
+          posterUrl: tmdbPoster,
+          coverUrl: tmdbBackdrop,
+          backdropUrl: tmdbBackdrop,
+          logoUrl: fanartLogo,
+          episodeStills:
+            Array.isArray(art?.episodeStills) && art.episodeStills.length > 0
+              ? art.episodeStills
+              : a.episodeStills || [],
+        };
+        delete out.titleRu;
+        delete out.titleKk;
+        return out;
+      });
+  } catch (err) {
+    console.error('[Arigato] Failed to enrich /api/animes with TMDB/Fanart artwork:', err.message);
+    list = list.filter((a) => isValidAnilistId(a.id));
+  }
+
   res.json({
     success: true,
     count: list.length,
@@ -400,9 +528,46 @@ app.get('/api/animes', (req, res) => {
   });
 });
 
+// POST /api/artwork/batch
+// Parallel confirmed TMDB artwork resolution strictly by anilistId
+app.post('/api/artwork/batch', async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  const lightweight = req.body?.lightweight !== false;
+  if (items.length === 0) {
+    return res.json({ success: true, count: 0, data: {}, items: {} });
+  }
+  try {
+    const db = getDb();
+    const resolvedMap = await resolveBatchAnimeArtwork({
+      db,
+      mutateDb,
+      items: items.slice(0, 80),
+      lightweight,
+    });
+    return res.json({
+      success: true,
+      count: Object.keys(resolvedMap).length,
+      data: resolvedMap,
+      items: resolvedMap,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'TMDB пакеттік арт-жүктеу қатесі',
+      details: err.message,
+    });
+  }
+});
+
 app.get('/api/animes/:id', (req, res) => {
   const db = getDb();
-  const id = String(req.params.id).trim();
+  const id = String(req.params.id || '').trim();
+  if (!isValidAnilistId(id)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Жарамды anilistId (бүтін сан) қажет',
+    });
+  }
   const anime = db.animes.find((a) => String(a.id) === id);
   if (!anime) {
     return res.status(404).json({
@@ -410,21 +575,38 @@ app.get('/api/animes/:id', (req, res) => {
       error: 'Anime not found',
     });
   }
+  const cleanEnglish = String(anime.englishTitle || '').trim();
+  const cleanRomaji = String(anime.romajiTitle || '').trim();
+  const cleanTitle = cleanEnglish || cleanRomaji || String(anime.title || '').trim();
+  const cleanAnime = {
+    ...anime,
+    id,
+    title: cleanTitle,
+    englishTitle: cleanEnglish || cleanTitle,
+    romajiTitle: cleanRomaji || cleanTitle,
+  };
+  delete cleanAnime.titleRu;
+  delete cleanAnime.titleKk;
   return res.json({
     success: true,
-    data: anime,
+    data: cleanAnime,
   });
 });
 
-// GET /api/animes/:id/artwork?title=...
-// 4K Backdrop, Transparent PNG Logo (Fanart.tv + TMDB), w780 Poster, Rating & 3 Episode HD Stills with db.json caching
+// GET /api/animes/:id/artwork
+// All backdrops/posters/stills strictly from TMDB; all logos strictly from Fanart.tv
 app.get('/api/animes/:id/artwork', async (req, res) => {
   const animeId = String(req.params.id || '').trim();
+  if (!isValidAnilistId(animeId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Жарамды anilistId (бүтін сан) қажет',
+    });
+  }
   const queryTitles = [
-    req.query.title,
     req.query.englishTitle,
     req.query.romajiTitle,
-    req.query.russianTitle,
+    req.query.title,
   ].filter(Boolean);
   const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
 
@@ -445,23 +627,191 @@ app.get('/api/animes/:id/artwork', async (req, res) => {
   } catch (err) {
     return res.status(500).json({
       success: false,
-      error: 'TMDB / Fanart.tv арт-деректерін жүктеу кезінде қате шықты',
+      error: 'TMDB/Fanart арт-деректерін жүктеу кезінде қате шықты',
       details: err.message,
     });
   }
 });
 
-// GET /api/animes/:id/episodes?episode=1&title=...
-// Multi-voiceover aggregator: Admin Kazakh/Custom Dubs + AniLibria + AnimeVost + Studio Band + Original (Sub)
+// GET /api/animes/:id/seasons/:seasonNumber
+app.get('/api/animes/:id/seasons/:seasonNumber', async (req, res) => {
+  const animeId = String(req.params.id || '').trim();
+  if (!isValidAnilistId(animeId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Жарамды anilistId (бүтін сан) қажет',
+    });
+  }
+  const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
+
+  try {
+    const db = getDb();
+    const artwork = await resolveAnimeArtwork({
+      db,
+      mutateDb,
+      animeId,
+      forceRefresh,
+    });
+    return res.json({
+      success: true,
+      ...artwork,
+      data: artwork,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Маусым деректерін жүктеу кезінде қате шықты',
+      details: err.message,
+    });
+  }
+});
+
+// GET /api/stream/external?anilistId=...&episode=1&type=sub|dub|animevost
+// Resolves AllAnime Sub/Dub or AnimeVost direct streams via 100% CORS-free proxy
+app.get('/api/stream/external', async (req, res) => {
+  const anilistId = String(req.query.anilistId || req.query.animeId || req.query.id || '').trim();
+  const title = String(req.query.title || '').trim();
+  const englishTitle = String(req.query.englishTitle || '').trim();
+  const romajiTitle = String(req.query.romajiTitle || '').trim();
+  const year = Number(req.query.year || 0) || null;
+  const format = String(req.query.format || '').trim() || null;
+  const totalEpisodes = Number(req.query.totalEpisodes || 0) || null;
+  const episode = Math.max(1, Number(req.query.episode || 1) || 1);
+  const rawType = String(req.query.type || 'sub').trim().toLowerCase();
+  const type =
+    rawType === 'animevost'
+      ? 'animevost'
+      : rawType === 'dreamcast' || rawType === 'sovetromantica'
+        ? 'dreamcast'
+        : rawType === 'dub'
+          ? 'dub'
+          : 'sub';
+
+  if (!isValidAnilistId(anilistId)) {
+    return res.status(400).json({
+      success: false,
+      status: 'none',
+      unavailable: true,
+      error: 'Бұл аниме әзірге қолжетімсіз',
+    });
+  }
+
+  const proxyBaseUrl = `${req.protocol}://${req.get('host')}`;
+  try {
+    const mapping = await resolvePlaybackMapping({
+      anilistId,
+      englishTitle,
+      romajiTitle,
+      title,
+      titles: [englishTitle, title, romajiTitle].filter(Boolean),
+      year,
+      format,
+    });
+    const playCheck = evaluateStrictPlayback(mapping, {
+      episode,
+      year,
+      totalEpisodes,
+    });
+    if (!playCheck.allowed) {
+      return res.status(404).json({
+        success: false,
+        status: 'none',
+        unavailable: true,
+        error: 'Бұл аниме әзірге қолжетімсіз',
+      });
+    }
+
+    let stream = null;
+    if (type === 'animevost') {
+      const vost = mapping?.sources?.animevost || {};
+      if (vost.id) {
+        stream = await fetchAnimeVostEpisode({
+          animevostId: vost.id,
+          episodeNumber: Math.max(1, episode + Number(vost.episodeOffset || 0)),
+          proxyBaseUrl,
+        });
+      }
+    } else if (type === 'dreamcast' || type === 'sovetromantica') {
+      const dc = mapping?.sources?.dreamcast || {};
+      if (dc.url) {
+        stream = await fetchDreamCastEpisode({
+          releaseUrl: dc.url,
+          episodeNumber: Math.max(1, episode + Number(dc.episodeOffset || 0)),
+          proxyBaseUrl,
+        });
+      }
+    } else {
+      const allSrc = mapping?.sources?.allanime || {};
+      const extSrc = mapping?.sources?.external || {};
+      const targetEp = Math.max(
+        1,
+        episode + Number(allSrc.episodeOffset || extSrc.episodeOffset || 0),
+      );
+      stream = await fetchAllAnimeEpisodeStream({
+        showId: allSrc.showId,
+        anilistId,
+        malId: mapping?.mal,
+        englishTitle,
+        romajiTitle,
+        title,
+        year,
+        format,
+        mappedExtSlug: type === 'dub' ? extSrc.dubId : extSrc.subId,
+        episode: targetEp,
+        translationType: type,
+        proxyBaseUrl,
+      });
+    }
+
+    if (!stream || !stream.videoUrl) {
+      return res.status(404).json({
+        success: false,
+        status: playCheck.status,
+        error: 'Бұл серияға сыртқы ағын табылмады',
+      });
+    }
+    return res.json({
+      success: true,
+      status: playCheck.status,
+      ...stream,
+      data: stream,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Сыртқы ағынды алу кезінде қате шықты',
+      details: err.message,
+    });
+  }
+});
+
+// GET /api/animes/:id/episodes?episode=1
+// Strictly 4-voiceover aggregator bound to integer anilistId:
+// 1) AniLibria, 2) AnimeVost, 3) Оригинал (Жапонша), 4) English Dub
 app.get('/api/animes/:id/episodes', async (req, res) => {
   const animeId = String(req.params.id || '').trim();
   const episode = Math.max(1, Number(req.query.episode || 1) || 1);
-  const queryTitles = [
-    req.query.title,
-    req.query.englishTitle,
-    req.query.romajiTitle,
-    req.query.russianTitle,
-  ].filter(Boolean);
+  if (!isValidAnilistId(animeId)) {
+    return res.status(400).json({
+      success: false,
+      animeId,
+      episodeNumber: episode,
+      status: 'none',
+      unavailable: true,
+      error: 'Бұл аниме әзірге қолжетімсіз',
+      dubs: [],
+      episodes: [],
+    });
+  }
+
+  const englishTitle = String(req.query.englishTitle || '').trim();
+  const romajiTitle = String(req.query.romajiTitle || '').trim();
+  const title = String(req.query.title || '').trim();
+  const queryTitles = [englishTitle, title, romajiTitle].filter(Boolean);
+  const year = Number(req.query.year || 0) || null;
+  const format = String(req.query.format || '').trim() || null;
+  const totalEpisodes = Number(req.query.totalEpisodes || 0) || null;
+  const proxyBaseUrl = `${req.protocol}://${req.get('host')}`;
 
   try {
     const db = getDb();
@@ -469,7 +819,14 @@ app.get('/api/animes/:id/episodes', async (req, res) => {
       db,
       animeId,
       episode,
+      englishTitle,
+      romajiTitle,
+      title,
       queryTitles,
+      year,
+      format,
+      totalEpisodes,
+      proxyBaseUrl,
     });
     return res.json({
       success: true,
@@ -484,9 +841,66 @@ app.get('/api/animes/:id/episodes', async (req, res) => {
   }
 });
 
+// POST /api/report-mapping — User reports wrong video mapping -> saved to backend/data/reports.json
+const REPORTS_FILE_PATH = path.join(__dirname, 'data', 'reports.json');
+let reportWriteQueue = Promise.resolve();
+
+app.post('/api/report-mapping', async (req, res) => {
+  const body = req.body || {};
+  const anilistId = String(body.anilistId || body.animeId || '').trim();
+  const episode = Math.max(1, Number(body.episode || body.episodeNumber || 1) || 1);
+  const voiceover = String(body.voiceover || body.dubName || body.dubId || 'AniLibria').trim();
+
+  if (!isValidAnilistId(anilistId)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Жарамды anilistId міндетті',
+    });
+  }
+
+  const report = {
+    anilistId,
+    episode,
+    voiceover,
+    timestamp: new Date().toISOString(),
+  };
+
+  try {
+    await (reportWriteQueue = reportWriteQueue.then(async () => {
+      await fs.promises.mkdir(path.dirname(REPORTS_FILE_PATH), { recursive: true });
+      let list = [];
+      try {
+        if (fs.existsSync(REPORTS_FILE_PATH)) {
+          const raw = await fs.promises.readFile(REPORTS_FILE_PATH, 'utf8');
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) list = parsed;
+        }
+      } catch (_) {}
+      list.push(report);
+      const tmp = `${REPORTS_FILE_PATH}.tmp`;
+      await fs.promises.writeFile(tmp, `${JSON.stringify(list, null, 2)}\n`, 'utf8');
+      await fs.promises.rename(tmp, REPORTS_FILE_PATH);
+    }));
+
+    return res.status(201).json({
+      success: true,
+      message: 'Хабарлама жіберілді',
+      data: report,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Хабарламаны сақтау кезінде қате шықты',
+      details: err.message,
+    });
+  }
+});
+
 async function createOrUpsertAnime(req, res) {
   const body = req.body || {};
-  const title = String(body.title || body.titleKk || body.englishTitle || '').trim();
+  const englishTitle = String(body.englishTitle || body.title || '').trim();
+  const romajiTitle = String(body.romajiTitle || body.title || englishTitle).trim();
+  const title = englishTitle || romajiTitle;
   if (!title) {
     return res.status(400).json({
       success: false,
@@ -499,9 +913,9 @@ async function createOrUpsertAnime(req, res) {
   const genres = Array.isArray(body.genres)
     ? body.genres.map((g) => String(g).trim()).filter(Boolean)
     : String(body.genres || '')
-        .split(',')
-        .map((g) => g.trim())
-        .filter(Boolean);
+      .split(',')
+      .map((g) => g.trim())
+      .filter(Boolean);
 
   const anime = await mutateDb((db) => {
     const existingIdx = db.animes.findIndex((a) => String(a.id) === id);
@@ -509,10 +923,8 @@ async function createOrUpsertAnime(req, res) {
     const item = {
       id,
       title,
-      englishTitle: String(body.englishTitle || title).trim(),
-      romajiTitle: String(body.romajiTitle || title).trim(),
-      titleRu: String(body.titleRu || title).trim(),
-      titleKk: String(body.titleKk || title).trim(),
+      englishTitle,
+      romajiTitle,
       posterUrl: String(body.posterUrl || existing?.posterUrl || '').trim(),
       coverUrl: String(body.coverUrl || body.posterUrl || existing?.coverUrl || '').trim(),
       rating: Number(body.rating ?? existing?.rating ?? 8.5),
@@ -584,10 +996,10 @@ app.get('/api/bookmarks', (req, res) => {
 app.post('/api/bookmarks', async (req, res) => {
   const body = req.body || {};
   const animeId = String(body.animeId || body.id || '').trim();
-  if (!animeId) {
+  if (!isValidAnilistId(animeId)) {
     return res.status(400).json({
       success: false,
-      error: 'Field "animeId" is required',
+      error: 'Valid integer "animeId" (anilistId) is required',
     });
   }
 
@@ -625,10 +1037,10 @@ app.post('/api/bookmarks', async (req, res) => {
 app.post('/api/bookmarks/toggle', async (req, res) => {
   const body = req.body || {};
   const animeId = String(body.animeId || body.id || '').trim();
-  if (!animeId) {
+  if (!isValidAnilistId(animeId)) {
     return res.status(400).json({
       success: false,
-      error: 'Field "animeId" is required',
+      error: 'Valid integer "animeId" (anilistId) is required',
     });
   }
 
@@ -730,10 +1142,10 @@ app.get('/api/history', (req, res) => {
 app.put('/api/history', async (req, res) => {
   const body = req.body || {};
   const animeId = String(body.animeId || body.id || '').trim();
-  if (!animeId) {
+  if (!isValidAnilistId(animeId)) {
     return res.status(400).json({
       success: false,
-      error: 'Field "animeId" is required',
+      error: 'Valid integer "animeId" (anilistId) is required',
     });
   }
 
@@ -1025,8 +1437,8 @@ app.get('/api/admin/stats', (req, res) => {
   const topViewedAnimes = db.animes
     .map((a) => ({
       id: a.id,
-      title: a.titleKk || a.title,
-      englishTitle: a.title,
+      title: a.englishTitle || a.title || a.romajiTitle,
+      englishTitle: a.englishTitle || a.title,
       posterUrl: a.posterUrl,
       rating: a.rating || 0,
       status: a.status || 'TV',
@@ -1047,7 +1459,7 @@ app.get('/api/admin/stats', (req, res) => {
       const bm = bookmarkMetaByAnime[aid];
       return {
         id: aid,
-        title: cat?.titleKk || cat?.title || bm?.title || bm?.anime?.title || `Anime #${aid}`,
+        title: cat?.englishTitle || cat?.title || cat?.romajiTitle || bm?.title || bm?.anime?.title || `Anime #${aid}`,
         posterUrl: cat?.posterUrl || bm?.posterUrl || bm?.anime?.posterUrl || '',
         rating: cat?.rating || bm?.anime?.rating || 8.5,
         bookmarkCount: bookmarkCountsByAnime[aid] || 0,
@@ -1213,8 +1625,9 @@ app.get('/api/admin/dubs', (req, res) => {
       ...d,
       animeTitle:
         d.animeTitle ||
-        animeMap.get(String(d.animeId))?.titleKk ||
+        animeMap.get(String(d.animeId))?.englishTitle ||
         animeMap.get(String(d.animeId))?.title ||
+        animeMap.get(String(d.animeId))?.romajiTitle ||
         `Anime #${d.animeId}`,
     }));
   res.json({ success: true, count: items.length, data: items });
@@ -1248,8 +1661,9 @@ app.post('/api/admin/animes/:id/episodes', async (req, res) => {
     const animeRecord = db.animes.find((a) => String(a.id) === animeId);
     const animeTitle =
       String(body.animeTitle || '').trim() ||
-      animeRecord?.titleKk ||
+      animeRecord?.englishTitle ||
       animeRecord?.title ||
+      animeRecord?.romajiTitle ||
       `Anime #${animeId}`;
 
     const existingIdx = db.episodeDubs.findIndex(
@@ -1386,6 +1800,7 @@ app.use((req, res) => {
 });
 
 getDb();
+initIdBridge();
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log('');

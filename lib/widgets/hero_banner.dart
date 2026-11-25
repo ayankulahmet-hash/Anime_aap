@@ -10,6 +10,7 @@ import '../core/theme/app_dimens.dart';
 import '../data/api_service.dart';
 import '../data/bookmark_state.dart';
 import '../models/anime.dart';
+import '../utils/platform_layout.dart';
 import 'genre_chip.dart';
 import 'premium_bounce_button.dart';
 import 'shimmer_skeleton.dart';
@@ -70,9 +71,14 @@ class _HeroBannerState extends State<HeroBanner> {
   }
 
   Future<void> _loadArtwork() async {
+    final effectiveTitle = widget.anime.title.trim().isNotEmpty
+        ? widget.anime.title.trim()
+        : (widget.anime.englishTitle.trim().isNotEmpty
+            ? widget.anime.englishTitle.trim()
+            : widget.anime.romajiTitle.trim());
     final res = await ApiService.fetchAnimeArtwork(
       animeId: widget.anime.id,
-      title: widget.anime.title,
+      title: effectiveTitle,
       englishTitle: widget.anime.englishTitle,
       romajiTitle: widget.anime.romajiTitle,
       russianTitle: widget.anime.titleRu,
@@ -84,24 +90,21 @@ class _HeroBannerState extends State<HeroBanner> {
   }
 
   String _resolvedBackdropUrl({required bool isMobile}) {
-    final artBg = (_artwork?.backdropUrl ?? '').trim();
-    String url = artBg.isNotEmpty
-        ? artBg
-        : (widget.anime.coverUrl.trim().isNotEmpty
-            ? widget.anime.coverUrl.trim()
-            : widget.anime.posterUrl.trim());
-    if (isMobile && url.contains('image.tmdb.org/t/p/original')) {
-      url = url.replaceFirst(
-        'image.tmdb.org/t/p/original',
-        'image.tmdb.org/t/p/w1280',
-      );
+    if (_artwork != null && _artwork!.hasTmdbBackdrop) {
+      return _artwork!.backdropUrl.trim();
     }
-    return url;
+    if (ApiService.isTmdbImageUrl(widget.anime.coverUrl)) {
+      return widget.anime.coverUrl.trim();
+    }
+    if (widget.anime.coverUrl.trim().isNotEmpty) {
+      return widget.anime.coverUrl.trim();
+    }
+    return widget.anime.posterUrl.trim();
   }
 
   String get _resolvedLogoUrl {
     if (_logoLoadError) return '';
-    return (_artwork?.logoUrl ?? '').trim();
+    return ApiService.webSafeLogoUrl(_artwork?.logoUrl);
   }
 
   double get _resolvedRating {
@@ -129,7 +132,7 @@ class _HeroBannerState extends State<HeroBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isMobile = MediaQuery.sizeOf(context).width < 850;
+    final bool isMobile = PlatformLayout.isMobileLayout(context);
     final List<AnimeEpisodeStill> stills =
         widget.showEpisodeStills ? _resolvedStills : const [];
     final String backdropUrl = _resolvedBackdropUrl(isMobile: isMobile);

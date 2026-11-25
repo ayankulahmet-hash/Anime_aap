@@ -31,25 +31,18 @@ class ContinueWatchingCard extends StatelessWidget {
   static String _voiceoverBadgeLabel(String? voiceoverId) {
     final normalized = (voiceoverId ?? '').trim().toLowerCase();
     switch (normalized) {
-      case 'anilibria_ru':
-      case 'anilibria':
-        return 'AniLibria';
-      case 'animevost_ru':
-      case 'animevost':
-        return 'AnimeVost';
-      case 'kodik_ru':
-      case 'kodik':
-      case 'dreamcast':
-        return 'Kodik';
+      case 'original_sub':
+      case 'japanese_original':
       case 'consumet_sub':
+      case 'jp_sub':
       case 'ru_sub':
-        return 'Subtitles';
+        return 'Оригинал (Жапонша)';
+      case 'english_dub':
       case 'consumet_dub':
       case 'en_dub':
         return 'English Dub';
-      case 'japanese_original':
-      case 'jp_sub':
-        return 'Original JP';
+      case 'anilibria_ru':
+      case 'anilibria':
       default:
         return 'AniLibria';
     }

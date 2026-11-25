@@ -11,6 +11,7 @@ import '../data/anime_repository.dart';
 import '../data/api_service.dart';
 import '../data/bookmark_state.dart';
 import '../data/watch_history_state.dart';
+import '../utils/platform_layout.dart';
 import '../widgets/continue_watching_card.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
@@ -48,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late final PageController _heroPageController =
       PageController(initialPage: _kInitialHeroPage);
   Timer? _heroTimer;
+  int _currentPage = _kInitialHeroPage;
   int _currentHeroPage = 0;
   int _lastHeroCount = 0;
 
@@ -64,20 +66,27 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final anime in heroList) {
       final id = anime.id.trim();
       if (id.isEmpty || _heroArtworks.containsKey(id)) continue;
-      final cached = ApiService.getCachedArtwork(id, title: anime.title);
-      if (cached != null) {
+      final effectiveTitle = anime.title.trim().isNotEmpty
+          ? anime.title.trim()
+          : (anime.englishTitle.trim().isNotEmpty
+              ? anime.englishTitle.trim()
+              : anime.romajiTitle.trim());
+      final cached = ApiService.getCachedArtwork(id, title: effectiveTitle);
+      if (cached != null &&
+          cached.hasStrictTmdbPosterAndBackdrop &&
+          cached.logoUrl.isNotEmpty) {
         _heroArtworks[id] = cached;
         continue;
       }
       unawaited(
         ApiService.fetchAnimeArtwork(
           animeId: id,
-          title: anime.title,
+          title: effectiveTitle,
           englishTitle: anime.englishTitle,
           romajiTitle: anime.romajiTitle,
           russianTitle: anime.titleRu,
         ).then((art) {
-          if (mounted && art != null && art.hasAnyVisual) {
+          if (mounted && art != null && art.hasStrictTmdbPosterAndBackdrop) {
             setState(() {
               _heroArtworks[id] = art;
             });
@@ -149,9 +158,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (count <= 1) return;
     _heroTimer?.cancel();
     _heroTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (!_heroPageController.hasClients) return;
+      if (!_heroPageController.hasClients ||
+          _heroPageController.positions.length != 1) {
+        return;
+      }
       final int currentPage =
-          _heroPageController.page?.round() ?? _kInitialHeroPage;
+          _heroPageController.page?.round() ?? _currentPage;
       _heroPageController.animateToPage(
         currentPage + 1,
         duration: const Duration(milliseconds: 800),
@@ -476,14 +488,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           ],
                         );
 
-                        if (isMobile) {
-                          return homeContent;
-                        }
                         return Align(
                           alignment: Alignment.topCenter,
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: Responsive.contentMaxWidth,
+                            constraints: BoxConstraints(
+                              maxWidth: isMobile
+                                  ? double.infinity
+                                  : Responsive.contentMaxWidth,
                             ),
                             child: homeContent,
                           ),
@@ -601,9 +612,11 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           // 1. АРТҚЫ ФОН КАРУСЕЛІ (ТЕК суреттер — 800ms Cross-Fade эффектісімен ақырын сөніп-жанады)
           PageView.builder(
+            key: const PageStorageKey<String>('home_hero_page_view'),
             controller: _heroPageController,
             onPageChanged: (idx) {
               setState(() {
+                _currentPage = idx;
                 _currentHeroPage = idx % heroList.length;
               });
             },
@@ -612,10 +625,11 @@ class _HomeScreenState extends State<HomeScreen> {
               return AnimatedBuilder(
                 animation: _heroPageController,
                 builder: (context, child) {
-                  double page = index.toDouble();
+                  double page = _currentPage.toDouble();
                   if (_heroPageController.hasClients &&
+                      _heroPageController.positions.length == 1 &&
                       _heroPageController.position.haveDimensions) {
-                    page = _heroPageController.page ?? index.toDouble();
+                    page = _heroPageController.page ?? _currentPage.toDouble();
                   }
 
                   // 800ms Cross-Fade: суреттер сырғымай, орнында ақырын сөніп келесісі жанады
@@ -873,7 +887,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             Builder(
                               builder: (context) {
                                 final art = _heroArtworks[currentAnime.id];
-                                final logoUrl = (art?.logoUrl ?? '').trim();
+                                final logoUrl =
+                                    ApiService.webSafeLogoUrl(art?.logoUrl);
                                 if (logoUrl.isNotEmpty &&
                                     !_failedHeroLogos.contains(logoUrl)) {
                                   return ConstrainedBox(
@@ -1154,11 +1169,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         final bool isSelected = _currentHeroPage == idx;
                         return PremiumBounceButton(
                           onTap: () {
+                            if (!_heroPageController.hasClients ||
+                                _heroPageController.positions.length != 1) {
+                              return;
+                            }
                             final int currentRaw =
-                                _heroPageController.hasClients
-                                    ? (_heroPageController.page?.round() ??
-                                        _kInitialHeroPage)
-                                    : _kInitialHeroPage;
+                                _heroPageController.page?.round() ??
+                                    _currentPage;
                             final int currentMod = currentRaw % heroList.length;
                             final int target = currentRaw + (idx - currentMod);
                             _heroPageController.animateToPage(
@@ -1263,19 +1280,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// Жеке Hero артқы фон суреті (4K / w1280 TMDB / Fanart.tv backdropUrl -> CachedNetworkImage)
+  /// Жеке Hero артқы фон суреті (Расталған TMDB 4K `backdropUrl`, болмаса AniList `bannerImage` / `posterUrl`)
   Widget _buildHeroBackgroundImage(AnimeModel anime) {
-    final bool isMobile = MediaQuery.sizeOf(context).width < 850;
+    final bool isMobile = PlatformLayout.isMobileLayout(context);
     final art = _heroArtworks[anime.id];
-    final String artBackdrop = (art?.backdropUrl ?? '').trim();
-    String heroImageUrl = artBackdrop.isNotEmpty
-        ? artBackdrop
-        : (anime.coverUrl.isNotEmpty ? anime.coverUrl : anime.posterUrl);
-    if (isMobile && heroImageUrl.contains('image.tmdb.org/t/p/original')) {
-      heroImageUrl = heroImageUrl.replaceFirst(
-        'image.tmdb.org/t/p/original',
-        'image.tmdb.org/t/p/w1280',
-      );
+    final String heroImageUrl = (art != null && art.hasConfirmedTmdbBackdrop)
+        ? art.backdropUrl.trim()
+        : (anime.coverUrl.trim().isNotEmpty
+            ? anime.coverUrl.trim()
+            : anime.posterUrl.trim());
+
+    if (heroImageUrl.isEmpty) {
+      return const PosterShimmerPlaceholder();
     }
 
     return CachedNetworkImage(

@@ -1104,16 +1104,11 @@
         <div class="field-row">
           <div class="field-group">
             <label for="dub-name">Озвучка атауы *</label>
-            <input type="text" id="dub-name" name="dubName" list="dub-name-presets" placeholder="Мысалы: Qazaq Anime немесе DreamCast" required>
-            <datalist id="dub-name-presets">
-              <option value="Қазақша (Sub/Dub)">
-              <option value="Qazaq Anime">
-              <option value="AniLibria">
-              <option value="AnimeVost">
-              <option value="Studio Band">
-              <option value="DreamCast">
-              <option value="Original (Sub)">
-            </datalist>
+            <select id="dub-name" name="dubName" required>
+              <option value="AniLibria">AniLibria</option>
+              <option value="Оригинал (Жапонша)">Оригинал (Жапонша)</option>
+              <option value="English Dub">English Dub</option>
+            </select>
           </div>
           <div class="field-row" style="margin-bottom:0;">
             <div class="field-group">
@@ -1123,7 +1118,6 @@
             <div class="field-group">
               <label for="dub-language">Тілі / Түрі</label>
               <select id="dub-language" name="language">
-                <option value="kk">Қазақша (kk)</option>
                 <option value="ru">Орысша (ru)</option>
                 <option value="ja">Жапонша + Суб (ja)</option>
                 <option value="en">Ағылшынша (en)</option>
@@ -1823,6 +1817,18 @@
       document.getElementById('dub-anime-select').addEventListener('change', (e) => {
         if (e.target.value) {
           document.getElementById('dub-anime-id').value = e.target.value;
+        }
+      });
+
+      document.getElementById('dub-name').addEventListener('change', (e) => {
+        const val = e.target.value;
+        const langSelect = document.getElementById('dub-language');
+        if (val === 'AniLibria') {
+          langSelect.value = 'ru';
+        } else if (val === 'Оригинал (Жапонша)') {
+          langSelect.value = 'ja';
+        } else if (val === 'English Dub') {
+          langSelect.value = 'en';
         }
       });
 

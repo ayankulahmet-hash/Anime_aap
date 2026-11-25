@@ -1,0 +1,2094 @@
+{
+  "1": {
+    "tmdb": {
+      "type": "tv",
+      "id": 30991,
+      "season": 1
+    },
+    "tvdb": 76885,
+    "mal": 1,
+    "sources": {},
+    "status": "auto"
+  },
+  "6": {
+    "tmdb": {
+      "type": "tv",
+      "id": 26453,
+      "season": 1
+    },
+    "tvdb": 77680,
+    "mal": 6,
+    "sources": {},
+    "status": "auto"
+  },
+  "20": {
+    "tmdb": {
+      "type": "tv",
+      "id": 46260,
+      "season": 1
+    },
+    "mal": 20,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "spjuxray",
+        "dubId": "spjuxray",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 78857
+  },
+  "21": {
+    "tmdb": {
+      "type": "tv",
+      "id": 37854,
+      "season": 1
+    },
+    "mal": 21,
+    "sources": {
+      "anilibria": {
+        "releaseId": 10290,
+        "alias": "one-piece",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "ReooPAxPMsHM4KPMY",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "uyyyn4kf",
+        "dubId": "uyyyn4kf",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 81797
+  },
+  "30": {
+    "tmdb": {
+      "type": "tv",
+      "id": 890,
+      "season": 1
+    },
+    "tvdb": 70350,
+    "mal": 30,
+    "sources": {},
+    "status": "auto"
+  },
+  "32": {
+    "tmdb": {
+      "type": "tv",
+      "id": 890,
+      "season": 0
+    },
+    "tvdb": 70350,
+    "mal": 32,
+    "sources": {},
+    "status": "auto"
+  },
+  "53": {
+    "tmdb": {
+      "type": "tv",
+      "id": 42567,
+      "season": 1
+    },
+    "tvdb": 79267,
+    "mal": 53,
+    "sources": {},
+    "status": "auto"
+  },
+  "269": {
+    "tmdb": {
+      "type": "tv",
+      "id": 30984,
+      "season": 1
+    },
+    "mal": 269,
+    "sources": {
+      "anilibria": {
+        "releaseId": 8452,
+        "alias": "bleach",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "ul5zmckr",
+        "dubId": "ul5zmckr",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 74796
+  },
+  "285": {
+    "tmdb": {
+      "type": "tv",
+      "id": 32535,
+      "season": 1
+    },
+    "tvdb": 78910,
+    "mal": 285,
+    "sources": {},
+    "status": "auto"
+  },
+  "421": {
+    "tmdb": {
+      "type": "tv",
+      "id": 34182,
+      "season": 1
+    },
+    "tvdb": 79022,
+    "mal": 421,
+    "sources": {},
+    "status": "auto"
+  },
+  "655": {
+    "tmdb": {
+      "type": "tv",
+      "id": 42858,
+      "season": 4
+    },
+    "tvdb": 79289,
+    "mal": 655,
+    "sources": {},
+    "status": "auto"
+  },
+  "1535": {
+    "tmdb": {
+      "type": "tv",
+      "id": 13916,
+      "season": 1
+    },
+    "mal": 1535,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "gxl93akq",
+        "dubId": "gxl93akq",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 79481
+  },
+  "1575": {
+    "tmdb": {
+      "type": "tv",
+      "id": 31724,
+      "season": 1
+    },
+    "tvdb": 79525,
+    "mal": 1575,
+    "sources": {},
+    "status": "auto"
+  },
+  "1689": {
+    "tmdb": {
+      "type": "movie",
+      "id": 38142,
+      "season": 1
+    },
+    "tvdb": 82945,
+    "mal": 1689,
+    "sources": {},
+    "status": "auto"
+  },
+  "1735": {
+    "tmdb": {
+      "type": "tv",
+      "id": 31910,
+      "season": 1
+    },
+    "mal": 1735,
+    "sources": {
+      "anilibria": {
+        "releaseId": 413,
+        "alias": "naruto-shippuuden-naruto-uragannye-khroniki",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "dkpkuwbc",
+        "dubId": "dkpkuwbc",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 79824
+  },
+  "3081": {
+    "tmdb": {
+      "type": "tv",
+      "id": 9477,
+      "season": 1
+    },
+    "tvdb": 83348,
+    "mal": 3081,
+    "sources": {},
+    "status": "auto"
+  },
+  "3226": {
+    "tmdb": {
+      "type": "tv",
+      "id": 29602,
+      "season": 4
+    },
+    "tvdb": 76013,
+    "mal": 3226,
+    "sources": {},
+    "status": "auto"
+  },
+  "3508": {
+    "tmdb": {
+      "type": "tv",
+      "id": 118406,
+      "season": 1
+    },
+    "tvdb": 82561,
+    "mal": 3508,
+    "sources": {},
+    "status": "auto"
+  },
+  "3786": {
+    "tmdb": {
+      "type": "tv",
+      "id": 890,
+      "season": 0
+    },
+    "tvdb": 70350,
+    "mal": 3786,
+    "sources": {},
+    "status": "auto"
+  },
+  "4181": {
+    "tmdb": {
+      "type": "tv",
+      "id": 24835,
+      "season": 2
+    },
+    "tvdb": 80644,
+    "mal": 4181,
+    "sources": {},
+    "status": "auto"
+  },
+  "4339": {
+    "tmdb": {
+      "type": "tv",
+      "id": 20195,
+      "season": 1
+    },
+    "tvdb": 350715,
+    "mal": 4339,
+    "sources": {},
+    "status": "auto"
+  },
+  "4565": {
+    "tmdb": {
+      "type": "tv",
+      "id": 21729,
+      "season": 0
+    },
+    "tvdb": 80096,
+    "mal": 4565,
+    "sources": {},
+    "status": "auto"
+  },
+  "5114": {
+    "tmdb": {
+      "type": "tv",
+      "id": 31911,
+      "season": 1
+    },
+    "mal": 5114,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9528,
+        "alias": "fullmetal-alchemist-brotherhood",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "jy1tqr3g",
+        "dubId": "jy1tqr3g",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 85249
+  },
+  "8026": {
+    "tmdb": {
+      "type": "movie",
+      "id": 74616,
+      "season": 1
+    },
+    "tvdb": 75534,
+    "mal": 8026,
+    "sources": {},
+    "status": "auto"
+  },
+  "9253": {
+    "tmdb": {
+      "type": "tv",
+      "id": 42509,
+      "season": 1
+    },
+    "tvdb": 244061,
+    "mal": 9253,
+    "sources": {},
+    "status": "auto"
+  },
+  "10039": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65719,
+      "season": 0
+    },
+    "tvdb": null,
+    "mal": 10039,
+    "sources": {},
+    "status": "auto"
+  },
+  "10040": {
+    "tmdb": {
+      "type": "movie",
+      "id": 1359769,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 10040,
+    "sources": {},
+    "status": "auto"
+  },
+  "10073": {
+    "tmdb": {
+      "type": "tv",
+      "id": 38112,
+      "season": 2
+    },
+    "tvdb": 134181,
+    "mal": 10073,
+    "sources": {},
+    "status": "auto"
+  },
+  "10135": {
+    "tmdb": {
+      "type": "tv",
+      "id": 204833,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 10135,
+    "sources": {},
+    "status": "auto"
+  },
+  "10282": {
+    "tmdb": {
+      "type": "tv",
+      "id": 125525,
+      "season": 1
+    },
+    "tvdb": 402390,
+    "mal": 10282,
+    "sources": {},
+    "status": "auto"
+  },
+  "10447": {
+    "tmdb": {
+      "type": "tv",
+      "id": 8872,
+      "season": 2
+    },
+    "tvdb": 79886,
+    "mal": 10447,
+    "sources": {},
+    "status": "auto"
+  },
+  "10588": {
+    "tmdb": {
+      "type": "tv",
+      "id": 46388,
+      "season": 1
+    },
+    "tvdb": 252232,
+    "mal": 10588,
+    "sources": {},
+    "status": "auto"
+  },
+  "10798": {
+    "tmdb": {
+      "type": "tv",
+      "id": 42142,
+      "season": 1
+    },
+    "tvdb": 252472,
+    "mal": 10798,
+    "sources": {},
+    "status": "auto"
+  },
+  "11061": {
+    "tmdb": {
+      "type": "tv",
+      "id": 46298,
+      "season": 1
+    },
+    "mal": 11061,
+    "sources": {
+      "anilibria": {
+        "releaseId": 10294,
+        "alias": "hunter-x-hunter",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "7lferah2",
+        "dubId": "7lferah2",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 252322
+  },
+  "11757": {
+    "tmdb": {
+      "type": "tv",
+      "id": 45782,
+      "season": 1
+    },
+    "tvdb": 259640,
+    "mal": 11757,
+    "sources": {},
+    "status": "auto"
+  },
+  "11919": {
+    "tmdb": {
+      "type": "tv",
+      "id": 9477,
+      "season": 2
+    },
+    "tvdb": 83348,
+    "mal": 11919,
+    "sources": {},
+    "status": "auto"
+  },
+  "11933": {
+    "tmdb": {
+      "type": "tv",
+      "id": 45853,
+      "season": 1
+    },
+    "tvdb": 259643,
+    "mal": 11933,
+    "sources": {},
+    "status": "auto"
+  },
+  "12015": {
+    "tmdb": {
+      "type": "tv",
+      "id": 39659,
+      "season": 0
+    },
+    "tvdb": 246381,
+    "mal": 12015,
+    "sources": {},
+    "status": "auto"
+  },
+  "12017": {
+    "tmdb": {
+      "type": "movie",
+      "id": 258807,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 12017,
+    "sources": {},
+    "status": "auto"
+  },
+  "12879": {
+    "tmdb": {
+      "type": "tv",
+      "id": 42506,
+      "season": 0
+    },
+    "tvdb": 249868,
+    "mal": 12879,
+    "sources": {},
+    "status": "auto"
+  },
+  "13083": {
+    "tmdb": {
+      "type": "movie",
+      "id": 171182,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 13083,
+    "sources": {},
+    "status": "auto"
+  },
+  "13139": {
+    "tmdb": {
+      "type": "tv",
+      "id": 55364,
+      "season": 1
+    },
+    "tvdb": 257951,
+    "mal": 13139,
+    "sources": {},
+    "status": "auto"
+  },
+  "13333": {
+    "tmdb": {
+      "type": "tv",
+      "id": 45211,
+      "season": 1
+    },
+    "tvdb": 259634,
+    "mal": 13333,
+    "sources": {},
+    "status": "auto"
+  },
+  "14277": {
+    "tmdb": {
+      "type": "tv",
+      "id": 44508,
+      "season": 1
+    },
+    "tvdb": 259655,
+    "mal": 14277,
+    "sources": {},
+    "status": "auto"
+  },
+  "16303": {
+    "tmdb": {
+      "type": "tv",
+      "id": 21186,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 16303,
+    "sources": {},
+    "status": "auto"
+  },
+  "16498": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 1
+    },
+    "mal": 16498,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 58,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": null,
+        "url": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "wbnpCxPu3fyk9XSaZ",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "rwft8nfc",
+        "dubId": "rwft8nfc",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 267440
+  },
+  "17074": {
+    "tmdb": {
+      "type": "tv",
+      "id": 46195,
+      "season": 3
+    },
+    "tvdb": 102261,
+    "mal": 17074,
+    "sources": {},
+    "status": "auto"
+  },
+  "18397": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 0
+    },
+    "tvdb": 267440,
+    "mal": 18397,
+    "sources": {},
+    "status": "auto"
+  },
+  "20594": {
+    "tmdb": {
+      "type": "tv",
+      "id": 45782,
+      "season": 2
+    },
+    "tvdb": 259640,
+    "mal": 21881,
+    "sources": {},
+    "status": "auto"
+  },
+  "20605": {
+    "tmdb": {
+      "type": "tv",
+      "id": 61374,
+      "season": 1
+    },
+    "tvdb": 281249,
+    "mal": 22319,
+    "sources": {},
+    "status": "auto"
+  },
+  "20623": {
+    "tmdb": {
+      "type": "tv",
+      "id": 61459,
+      "season": 1
+    },
+    "tvdb": 279831,
+    "mal": 22535,
+    "sources": {},
+    "status": "auto"
+  },
+  "20665": {
+    "tmdb": {
+      "type": "tv",
+      "id": 61663,
+      "season": 1
+    },
+    "tvdb": 279830,
+    "mal": 23273,
+    "sources": {},
+    "status": "auto"
+  },
+  "20691": {
+    "tmdb": {
+      "type": "movie",
+      "id": 379088,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 23775,
+    "sources": {},
+    "status": "auto"
+  },
+  "20692": {
+    "tmdb": {
+      "type": "movie",
+      "id": 330081,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 23777,
+    "sources": {},
+    "status": "auto"
+  },
+  "20751": {
+    "tmdb": {
+      "type": "tv",
+      "id": 26867,
+      "season": 2
+    },
+    "tvdb": 79214,
+    "mal": 24701,
+    "sources": {},
+    "status": "auto"
+  },
+  "20755": {
+    "tmdb": {
+      "type": "tv",
+      "id": 62110,
+      "season": 1
+    },
+    "tvdb": 283947,
+    "mal": 24833,
+    "sources": {},
+    "status": "auto"
+  },
+  "20958": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 2
+    },
+    "mal": 25777,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "XYfeCqq4yyGS2zxFx",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "8cr0idib",
+        "dubId": "8cr0idib",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 267440
+  },
+  "20997": {
+    "tmdb": {
+      "type": "tv",
+      "id": 63145,
+      "season": 1
+    },
+    "tvdb": 289679,
+    "mal": 28999,
+    "sources": {},
+    "status": "auto"
+  },
+  "21087": {
+    "tmdb": {
+      "type": "tv",
+      "id": 63926,
+      "season": 1
+    },
+    "tvdb": 293088,
+    "mal": 30276,
+    "sources": {},
+    "status": "auto"
+  },
+  "21234": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65249,
+      "season": 1
+    },
+    "tvdb": 303071,
+    "mal": 31043,
+    "sources": {},
+    "status": "auto"
+  },
+  "21355": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65942,
+      "season": 1
+    },
+    "tvdb": 305089,
+    "mal": 31240,
+    "sources": {},
+    "status": "auto"
+  },
+  "21459": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65930,
+      "season": 1
+    },
+    "mal": 31964,
+    "sources": {
+      "anilibria": {
+        "releaseId": 2114,
+        "alias": "boku-no-hero-academia",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "bmwdgxhk",
+        "dubId": "bmwdgxhk",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 305074
+  },
+  "21507": {
+    "tmdb": {
+      "type": "tv",
+      "id": 67075,
+      "season": 1
+    },
+    "tvdb": 307375,
+    "mal": 32182,
+    "sources": {},
+    "status": "auto"
+  },
+  "21745": {
+    "tmdb": {
+      "type": "tv",
+      "id": 46195,
+      "season": 5
+    },
+    "tvdb": 102261,
+    "mal": 35247,
+    "sources": {},
+    "status": "auto"
+  },
+  "21856": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65930,
+      "season": 2
+    },
+    "mal": 33486,
+    "sources": {
+      "anilibria": {
+        "releaseId": 3950,
+        "alias": "boku-no-hero-academia-2",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "xcyrx4ib",
+        "dubId": "xcyrx4ib",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 305074
+  },
+  "21875": {
+    "tmdb": {
+      "type": "tv",
+      "id": 60808,
+      "season": 0
+    },
+    "tvdb": 278155,
+    "mal": 33674,
+    "sources": {},
+    "status": "auto"
+  },
+  "97668": {
+    "tmdb": {
+      "type": "tv",
+      "id": 63926,
+      "season": 2
+    },
+    "tvdb": 293088,
+    "mal": 34134,
+    "sources": {},
+    "status": "auto"
+  },
+  "97938": {
+    "tmdb": {
+      "type": "tv",
+      "id": 70881,
+      "season": 1
+    },
+    "tvdb": 321285,
+    "mal": 34566,
+    "sources": {},
+    "status": "auto"
+  },
+  "97940": {
+    "tmdb": {
+      "type": "tv",
+      "id": 73223,
+      "season": 1
+    },
+    "mal": 34572,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "ijxazsfw",
+        "dubId": "ijxazsfw",
+        "episodeOffset": 0
+      }
+    },
+    "meta": {
+      "year": 2017,
+      "episodesTotal": 170,
+      "format": "TV"
+    },
+    "status": "auto",
+    "tvdb": 331753
+  },
+  "97986": {
+    "tmdb": {
+      "type": "tv",
+      "id": 72636,
+      "season": 1
+    },
+    "tvdb": 326109,
+    "mal": 34599,
+    "sources": {},
+    "status": "auto"
+  },
+  "98885": {
+    "tmdb": {
+      "type": "movie",
+      "id": 461763,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 35111,
+    "sources": {},
+    "status": "auto"
+  },
+  "99147": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 3
+    },
+    "mal": 35760,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "hkasxs6q",
+        "dubId": "hkasxs6q",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 267440
+  },
+  "99423": {
+    "tmdb": {
+      "type": "tv",
+      "id": 76121,
+      "season": 1
+    },
+    "tvdb": 337017,
+    "mal": 35849,
+    "sources": {},
+    "status": "auto"
+  },
+  "99634": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 0
+    },
+    "tvdb": 267440,
+    "mal": 36106,
+    "sources": {},
+    "status": "auto"
+  },
+  "100166": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65930,
+      "season": 3
+    },
+    "tvdb": 305074,
+    "mal": 36456,
+    "sources": {},
+    "status": "auto"
+  },
+  "100465": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 0
+    },
+    "tvdb": 267440,
+    "mal": 36702,
+    "sources": {},
+    "status": "auto"
+  },
+  "100723": {
+    "tmdb": {
+      "type": "movie",
+      "id": 505262,
+      "season": 1
+    },
+    "tvdb": 305074,
+    "mal": 36896,
+    "sources": {},
+    "status": "auto"
+  },
+  "101348": {
+    "tmdb": {
+      "type": "tv",
+      "id": 88803,
+      "season": 1
+    },
+    "tvdb": 359274,
+    "mal": 37521,
+    "sources": {},
+    "status": "auto"
+  },
+  "101759": {
+    "tmdb": {
+      "type": "tv",
+      "id": 83097,
+      "season": 1
+    },
+    "tvdb": 348002,
+    "mal": 37779,
+    "sources": {},
+    "status": "auto"
+  },
+  "101922": {
+    "tmdb": {
+      "type": "tv",
+      "id": 85937,
+      "season": 1
+    },
+    "mal": 38000,
+    "sources": {
+      "anilibria": {
+        "releaseId": 8325,
+        "alias": "kimetsu-no-yaiba",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 2252,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": null,
+        "url": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "gvwLtiYciaenJRoFy",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "knw0pvgz",
+        "dubId": "knw0pvgz",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 348545
+  },
+  "102976": {
+    "tmdb": {
+      "type": "movie",
+      "id": 532067,
+      "season": 1
+    },
+    "tvdb": 303867,
+    "mal": 38040,
+    "sources": {},
+    "status": "auto"
+  },
+  "104157": {
+    "tmdb": {
+      "type": "tv",
+      "id": 82739,
+      "season": 0
+    },
+    "tvdb": 345596,
+    "mal": 38329,
+    "sources": {},
+    "status": "auto"
+  },
+  "104276": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65930,
+      "season": 4
+    },
+    "tvdb": 305074,
+    "mal": 38408,
+    "sources": {},
+    "status": "auto"
+  },
+  "104578": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 3
+    },
+    "mal": 38524,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "wt3y4ytk",
+        "dubId": "wt3y4ytk",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 267440
+  },
+  "105310": {
+    "tmdb": {
+      "type": "tv",
+      "id": 88046,
+      "season": 1
+    },
+    "tvdb": 355480,
+    "mal": 38671,
+    "sources": {},
+    "status": "auto"
+  },
+  "105333": {
+    "tmdb": {
+      "type": "tv",
+      "id": 86031,
+      "season": 1
+    },
+    "tvdb": 355774,
+    "mal": 38691,
+    "sources": {},
+    "status": "auto"
+  },
+  "110277": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 4
+    },
+    "mal": 40028,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "mkoyfsoi",
+        "dubId": "mkoyfsoi",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 267440
+  },
+  "112151": {
+    "tmdb": {
+      "type": "movie",
+      "id": 635302,
+      "season": 1
+    },
+    "tvdb": 348545,
+    "mal": 40456,
+    "sources": {},
+    "status": "auto"
+  },
+  "112641": {
+    "tmdb": {
+      "type": "tv",
+      "id": 83121,
+      "season": 2
+    },
+    "tvdb": 354198,
+    "mal": 40591,
+    "sources": {},
+    "status": "auto"
+  },
+  "113415": {
+    "tmdb": {
+      "type": "tv",
+      "id": 95479,
+      "season": 1
+    },
+    "mal": 40748,
+    "sources": {
+      "anilibria": {
+        "releaseId": 8789,
+        "alias": "jujutsu-kaisen",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 2497,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": null,
+        "url": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "8Ti9Lnd3gW7TgeCXj",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "tcqul04r",
+        "dubId": "tcqul04r",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 377543
+  },
+  "116674": {
+    "tmdb": {
+      "type": "tv",
+      "id": 30984,
+      "season": 2
+    },
+    "mal": 41467,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "at9uzjzo",
+        "dubId": "at9uzjzo",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 74796
+  },
+  "117193": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65930,
+      "season": 5
+    },
+    "tvdb": 305074,
+    "mal": 41587,
+    "sources": {},
+    "status": "auto"
+  },
+  "120377": {
+    "tmdb": {
+      "type": "tv",
+      "id": 105248,
+      "season": 1
+    },
+    "tvdb": 384541,
+    "mal": 42310,
+    "sources": {},
+    "status": "auto"
+  },
+  "124194": {
+    "tmdb": {
+      "type": "tv",
+      "id": 85991,
+      "season": 3
+    },
+    "tvdb": 357488,
+    "mal": 42938,
+    "sources": {},
+    "status": "auto"
+  },
+  "125367": {
+    "tmdb": {
+      "type": "tv",
+      "id": 83121,
+      "season": 3
+    },
+    "tvdb": 354198,
+    "mal": 43608,
+    "sources": {},
+    "status": "auto"
+  },
+  "127230": {
+    "tmdb": {
+      "type": "tv",
+      "id": 114410,
+      "season": 1
+    },
+    "mal": 44511,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 2872,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": 108,
+        "url": "/home/release/108-chelovek-benzopila-chainsaw-man",
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "osGHAaTHeoTZLTs4o",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "2w1f6ebr",
+        "dubId": "2w1f6ebr",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 397934
+  },
+  "127976": {
+    "tmdb": {
+      "type": "tv",
+      "id": 112398,
+      "season": 2
+    },
+    "tvdb": 388672,
+    "mal": 50399,
+    "sources": {},
+    "status": "auto"
+  },
+  "129874": {
+    "tmdb": {
+      "type": "tv",
+      "id": 85937,
+      "season": 2
+    },
+    "mal": 49926,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9103,
+        "alias": "kimetsu-no-yaiba-mugen-ressha-hen-tv",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "vochf4yv",
+        "dubId": "vochf4yv",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "131573": {
+    "tmdb": {
+      "type": "movie",
+      "id": 810693,
+      "season": 1
+    },
+    "tvdb": 377543,
+    "mal": 48561,
+    "sources": {},
+    "status": "auto"
+  },
+  "131681": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 4
+    },
+    "mal": 48583,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "kjamspxt",
+        "dubId": "kjamspxt",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 267440
+  },
+  "136430": {
+    "tmdb": {
+      "type": "tv",
+      "id": 88803,
+      "season": 2
+    },
+    "tvdb": 359274,
+    "mal": 49387,
+    "sources": {},
+    "status": "auto"
+  },
+  "140960": {
+    "tmdb": {
+      "type": "tv",
+      "id": 120089,
+      "season": 1
+    },
+    "mal": 50265,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9161,
+        "alias": "spy-x-family",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "q6foxl28",
+        "dubId": "q6foxl28",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "142329": {
+    "tmdb": {
+      "type": "tv",
+      "id": 85937,
+      "season": 3
+    },
+    "mal": 47778,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9093,
+        "alias": "kimetsu-no-yaiba-yuukaku-hen",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": null,
+        "dubId": null,
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "142838": {
+    "tmdb": {
+      "type": "tv",
+      "id": 120089,
+      "season": 1
+    },
+    "mal": 50602,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9259,
+        "alias": "spy-x-family-2nd-cour",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "0rbubopp",
+        "dubId": "0rbubopp",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "145064": {
+    "tmdb": {
+      "type": "tv",
+      "id": 95479,
+      "season": 2
+    },
+    "mal": 51009,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9470,
+        "alias": "jujutsu-kaisen-season-2",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 3014,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": 200,
+        "url": "/home/release/200-jujutsu-kaisen-2nd-season",
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "LYKSutL2PaAjYyXWz",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "ax3jnzca",
+        "dubId": "ax3jnzca",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "145139": {
+    "tmdb": {
+      "type": "tv",
+      "id": 85937,
+      "season": 4
+    },
+    "mal": 51019,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9406,
+        "alias": "kimetsu-no-yaiba-katanakaji-no-sato-hen",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "9r3gecfz",
+        "dubId": "9r3gecfz",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "151384": {
+    "tmdb": {
+      "type": "movie",
+      "id": 997317,
+      "season": 1
+    },
+    "tvdb": 354198,
+    "mal": 52198,
+    "sources": {},
+    "status": "auto"
+  },
+  "151807": {
+    "tmdb": {
+      "type": "tv",
+      "id": 127532,
+      "season": 1
+    },
+    "mal": 52299,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9600,
+        "alias": "ore-dake-level-up-na-ken",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 3131,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": 240,
+        "url": "/home/release/240-solo-leveling",
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "B6AMhLy6EQHDgYgBF",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "eu8bdgty",
+        "dubId": "eu8bdgty",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "152677": {
+    "tmdb": {
+      "type": "tv",
+      "id": 117061,
+      "season": 2
+    },
+    "tvdb": 397197,
+    "mal": 52480,
+    "sources": {},
+    "status": "auto"
+  },
+  "154587": {
+    "tmdb": {
+      "type": "tv",
+      "id": 209867,
+      "season": 1
+    },
+    "mal": 52991,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9542,
+        "alias": "sousou-no-frieren",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": 3044,
+        "episodeOffset": 0
+      },
+      "dreamcast": {
+        "id": 209,
+        "url": "/home/release/209-sousou-no-frieren",
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "ReHMC7TQnch3C6z8j",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "mdkytdqp",
+        "dubId": "mdkytdqp",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified",
+    "tvdb": 424536
+  },
+  "159322": {
+    "tmdb": {
+      "type": "tv",
+      "id": 30984,
+      "season": 2
+    },
+    "tvdb": 74796,
+    "mal": 53998,
+    "sources": {},
+    "status": "auto"
+  },
+  "162314": {
+    "tmdb": {
+      "type": "tv",
+      "id": 1429,
+      "season": 0
+    },
+    "tvdb": 267440,
+    "mal": null,
+    "sources": {},
+    "status": "auto"
+  },
+  "165523": {
+    "tmdb": {
+      "type": "tv",
+      "id": 70881,
+      "season": 1
+    },
+    "tvdb": 321285,
+    "mal": 54687,
+    "sources": {},
+    "status": "auto"
+  },
+  "166216": {
+    "tmdb": {
+      "type": "tv",
+      "id": 207250,
+      "season": 2
+    },
+    "tvdb": 422981,
+    "mal": 55690,
+    "sources": {},
+    "status": "auto"
+  },
+  "166240": {
+    "tmdb": {
+      "type": "tv",
+      "id": 85937,
+      "season": 5
+    },
+    "mal": 55701,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9660,
+        "alias": "kimetsu-no-yaiba-hashira-geiko-hen",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": "h4kef8kb",
+        "dubId": "h4kef8kb",
+        "episodeOffset": 0
+      }
+    },
+    "status": "verified"
+  },
+  "166475": {
+    "tmdb": {
+      "type": "movie",
+      "id": 1144107,
+      "season": 1
+    },
+    "tvdb": null,
+    "mal": 61952,
+    "sources": {},
+    "status": "auto"
+  },
+  "169581": {
+    "tmdb": {
+      "type": "tv",
+      "id": 335194,
+      "season": 1
+    },
+    "tvdb": 440056,
+    "mal": 56733,
+    "sources": {},
+    "status": "auto"
+  },
+  "169755": {
+    "tmdb": {
+      "type": "tv",
+      "id": 30984,
+      "season": 2
+    },
+    "tvdb": 74796,
+    "mal": 56784,
+    "sources": {},
+    "status": "auto"
+  },
+  "171627": {
+    "tmdb": {
+      "type": "movie",
+      "id": 1218925,
+      "season": 1
+    },
+    "tvdb": 397934,
+    "mal": 57555,
+    "sources": {},
+    "status": "auto"
+  },
+  "176314": {
+    "tmdb": {
+      "type": "tv",
+      "id": 206630,
+      "season": 2
+    },
+    "tvdb": 422728,
+    "mal": 58518,
+    "sources": {},
+    "status": "auto"
+  },
+  "178788": {
+    "tmdb": {
+      "type": "movie",
+      "id": 1311031,
+      "season": 1
+    },
+    "tvdb": 348545,
+    "mal": 59192,
+    "sources": {},
+    "status": "auto"
+  },
+  "178789": {
+    "tmdb": {
+      "type": "tv",
+      "id": 94664,
+      "season": 3
+    },
+    "tvdb": 371310,
+    "mal": 59193,
+    "sources": {},
+    "status": "auto"
+  },
+  "180136": {
+    "tmdb": {
+      "type": "tv",
+      "id": 270603,
+      "season": 1
+    },
+    "tvdb": 453028,
+    "mal": 59741,
+    "sources": {},
+    "status": "auto"
+  },
+  "182255": {
+    "tmdb": {
+      "type": "tv",
+      "id": 209867,
+      "season": 1
+    },
+    "tvdb": 424536,
+    "mal": 59978,
+    "sources": {},
+    "status": "auto"
+  },
+  "182469": {
+    "tmdb": {
+      "type": "tv",
+      "id": 37854,
+      "season": 0
+    },
+    "mal": 60022,
+    "sources": {
+      "anilibria": {
+        "releaseId": null,
+        "alias": null,
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "2KFMXxqRZErcC3ej3",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": null,
+        "dubId": null,
+        "episodeOffset": 0
+      }
+    },
+    "meta": {
+      "year": 2024,
+      "format": "SPECIAL"
+    },
+    "status": "auto",
+    "tvdb": 81797
+  },
+  "182896": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65930,
+      "season": 8
+    },
+    "mal": 60098,
+    "sources": {
+      "anilibria": {
+        "releaseId": 10031,
+        "alias": "boku-no-hero-academia-final-season",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": null,
+        "dubId": null,
+        "episodeOffset": 0
+      }
+    },
+    "meta": {
+      "year": 2025,
+      "episodesTotal": 11,
+      "format": "TV"
+    },
+    "status": "auto",
+    "tvdb": 305074
+  },
+  "185756": {
+    "tmdb": {
+      "type": "tv",
+      "id": 237150,
+      "season": 1
+    },
+    "tvdb": 434704,
+    "mal": 60601,
+    "sources": {},
+    "status": "auto"
+  },
+  "185874": {
+    "tmdb": {
+      "type": "tv",
+      "id": 30984,
+      "season": 2
+    },
+    "tvdb": 74796,
+    "mal": 60636,
+    "sources": {},
+    "status": "auto"
+  },
+  "186541": {
+    "tmdb": {
+      "type": "tv",
+      "id": 283692,
+      "season": 1
+    },
+    "tvdb": 459942,
+    "mal": 60948,
+    "sources": {},
+    "status": "auto"
+  },
+  "189046": {
+    "tmdb": {
+      "type": "tv",
+      "id": 65942,
+      "season": 1
+    },
+    "tvdb": 305089,
+    "mal": 61316,
+    "sources": {},
+    "status": "auto"
+  },
+  "189123": {
+    "tmdb": {
+      "type": "tv",
+      "id": 207347,
+      "season": 2
+    },
+    "tvdb": 429934,
+    "mal": 61323,
+    "sources": {},
+    "status": "auto"
+  },
+  "190327": {
+    "tmdb": {
+      "type": "tv",
+      "id": 45790,
+      "season": 6
+    },
+    "tvdb": 262954,
+    "mal": 61469,
+    "sources": {},
+    "status": "auto"
+  },
+  "191656": {
+    "tmdb": {
+      "type": "tv",
+      "id": 283938,
+      "season": 1
+    },
+    "tvdb": 463051,
+    "mal": 61578,
+    "sources": {},
+    "status": "auto"
+  },
+  "195516": {
+    "tmdb": {
+      "type": "tv",
+      "id": 220542,
+      "season": 1
+    },
+    "tvdb": 431162,
+    "mal": 61987,
+    "sources": {},
+    "status": "auto"
+  },
+  "195604": {
+    "tmdb": {
+      "type": "tv",
+      "id": 73223,
+      "season": 2
+    },
+    "tvdb": 331753,
+    "mal": 61967,
+    "sources": {},
+    "status": "auto"
+  },
+  "198727": {
+    "tmdb": {
+      "type": "tv",
+      "id": 261343,
+      "season": 1
+    },
+    "tvdb": 453057,
+    "mal": 62484,
+    "sources": {},
+    "status": "auto"
+  },
+  "205896": {
+    "tmdb": {
+      "type": "tv",
+      "id": 288588,
+      "season": 1
+    },
+    "tvdb": 472640,
+    "mal": 63292,
+    "sources": {},
+    "status": "auto"
+  },
+  "205909": {
+    "tmdb": {
+      "type": "tv",
+      "id": 320909,
+      "season": 1
+    },
+    "mal": 63293,
+    "sources": {
+      "anilibria": {
+        "releaseId": 10317,
+        "alias": "hotaru-no-yomeiri",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": "6a70dae812639b50fe59dc58",
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": null,
+        "dubId": null,
+        "episodeOffset": 0
+      }
+    },
+    "meta": {
+      "year": 2026,
+      "episodesTotal": 12,
+      "format": "TV"
+    },
+    "status": "auto",
+    "tvdb": 472641
+  },
+  "206949": {
+    "tmdb": {
+      "type": "tv",
+      "id": 312850,
+      "season": 1
+    },
+    "tvdb": 473266,
+    "mal": 63382,
+    "sources": {},
+    "status": "auto"
+  },
+  "207191": {
+    "tmdb": {
+      "type": "tv",
+      "id": 313068,
+      "season": 1
+    },
+    "tvdb": 473460,
+    "mal": 63409,
+    "sources": {},
+    "status": "auto"
+  },
+  "207329": {
+    "tmdb": {
+      "type": "tv",
+      "id": 313346,
+      "season": 1
+    },
+    "tvdb": 473642,
+    "mal": 63431,
+    "sources": {},
+    "status": "auto"
+  },
+  "209219": {
+    "tmdb": {
+      "type": "tv",
+      "id": 316694,
+      "season": 1
+    },
+    "tvdb": 475306,
+    "mal": 63712,
+    "sources": {},
+    "status": "auto"
+  },
+  "209502": {
+    "tmdb": {
+      "type": "tv",
+      "id": 316891,
+      "season": 1
+    },
+    "tvdb": 475634,
+    "mal": 63754,
+    "sources": {},
+    "status": "auto"
+  },
+  "210482": {
+    "tmdb": {
+      "type": "tv",
+      "id": 45790,
+      "season": 6
+    },
+    "tvdb": 262954,
+    "mal": 63825,
+    "sources": {},
+    "status": "auto"
+  },
+  "211778": {
+    "tmdb": {
+      "type": "tv",
+      "id": 321518,
+      "season": 1
+    },
+    "tvdb": 477424,
+    "mal": 64084,
+    "sources": {},
+    "status": "auto"
+  },
+  "212888": {
+    "tmdb": {
+      "type": "tv",
+      "id": 324502,
+      "season": 1
+    },
+    "tvdb": 478752,
+    "mal": 64340,
+    "sources": {},
+    "status": "auto"
+  }
+}

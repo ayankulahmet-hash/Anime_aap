@@ -1,16 +1,13 @@
 'use strict';
 
-/**
- * Multi-Source Episode & Voiceover Aggregator for Arigato Play.
- * Aggregates:
- *  1. Admin / db.json custom dubStreams (Qazaq Dub/Sub, Studio Band, DreamCast, etc.)
- *  2. AniLibria API v3 (HLS .m3u8)
- *  3. AnimeVost API v1 (MP4 SD/HD)
- *  4. Guaranteed fallback stream mapping so every core dub option stays playable.
- */
-
-const SAFE_PUBLIC_HLS_FALLBACK =
-  'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+const {
+  isValidAnilistId,
+  resolvePlaybackMapping,
+  evaluateStrictPlayback,
+} = require('./mapping_service');
+const { fetchAnimeVostEpisode } = require('./animevost');
+const { fetchDreamCastEpisode } = require('./dreamcast');
+const { fetchAllAnimeEpisodeStream } = require('./allanime');
 
 function normalizeStr(v) {
   return String(v || '')
@@ -20,39 +17,14 @@ function normalizeStr(v) {
     .trim();
 }
 
-function scoreTitleMatch(candidateTitles, targetTitles) {
-  let best = 0;
-  for (const t of targetTitles) {
-    const nt = normalizeStr(t);
-    if (!nt) continue;
-    const tWords = new Set(nt.split(' ').filter((w) => w.length >= 2));
-    for (const c of candidateTitles) {
-      const nc = normalizeStr(c);
-      if (!nc) continue;
-      if (nt === nc) return 1.0;
-      if (nc.includes(nt) || nt.includes(nc)) {
-        best = Math.max(best, 0.85);
-      }
-      if (tWords.size > 0) {
-        const cWords = new Set(nc.split(' ').filter((w) => w.length >= 2));
-        let overlap = 0;
-        for (const w of tWords) {
-          if (cWords.has(w)) overlap += 1;
-        }
-        best = Math.max(best, overlap / tWords.size);
-      }
-    }
-  }
-  return best;
-}
-
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 3500) {
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 5000) {
   const signal =
     typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
       ? AbortSignal.timeout(timeoutMs)
       : (() => {
           const c = new AbortController();
-          setTimeout(() => c.abort(), timeoutMs);
+          const t = setTimeout(() => c.abort(), timeoutMs);
+          if (typeof t.unref === 'function') t.unref();
           return c.signal;
         })();
   try {
@@ -72,384 +44,407 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 3500) {
   }
 }
 
-/**
- * 1. AniLibria API v3 HLS (.m3u8) fetcher
- */
-async function fetchAniLibriaEpisode(titles, episodeNumber) {
-  const queries = titles.map((t) => String(t || '').trim()).filter(Boolean);
-  for (const query of queries.slice(0, 3)) {
-    const url = `https://api.anilibria.tv/v3/title/search?search=${encodeURIComponent(query)}&limit=8`;
-    const json = await fetchJsonWithTimeout(url, {}, 4500);
-    const list = Array.isArray(json?.list) ? json.list : [];
-    if (list.length === 0) continue;
-
-    let bestItem = list[0];
-    let bestScore = -1;
-    for (const item of list) {
-      const candTitles = [
-        item?.names?.ru,
-        item?.names?.en,
-        item?.names?.alternative,
-      ].filter(Boolean);
-      const s = scoreTitleMatch(candTitles, queries);
-      if (s > bestScore) {
-        bestScore = s;
-        bestItem = item;
-      }
+function isReleaseBlocked(release) {
+  if (!release || typeof release !== 'object') return false;
+  if (release.is_blocked_by_geo === true || release.is_blocked_by_copyrights === true) {
+    return true;
+  }
+  if (release.blocked && typeof release.blocked === 'object') {
+    const b = release.blocked;
+    if (
+      b.blocked === true ||
+      b.bakanim === true ||
+      b.is_blocked_by_geo === true ||
+      b.is_blocked_by_copyrights === true
+    ) {
+      return true;
     }
+  }
+  return false;
+}
 
-    const host = String(bestItem?.player?.host || 'cache.libria.fun').replace(/^https?:\/\//, '');
-    const epObj =
-      bestItem?.player?.list?.[String(episodeNumber)] ||
-      (Array.isArray(bestItem?.player?.list)
-        ? bestItem.player.list[episodeNumber - 1]
-        : null);
+/**
+ * 1. AniLibria v1 HLS (.m3u8) fetcher by mapped releaseId or alias
+ */
+async function fetchMappedAniLibriaEpisode({ releaseId, alias, episodeNumber }) {
+  const targetRef = releaseId ? String(releaseId).trim() : String(alias || '').trim();
+  if (!targetRef) return null;
 
-    if (!epObj || !epObj.hls) continue;
+  const releaseUrl = `https://anilibria.top/api/v1/anime/releases/${encodeURIComponent(targetRef)}`;
+  const release = await fetchJsonWithTimeout(releaseUrl, {}, 5000);
+  if (!release || isReleaseBlocked(release)) return null;
 
-    const qualities = {};
-    const hls = epObj.hls;
-    if (hls.fhd) qualities['1080p'] = `https://${host}${hls.fhd}`;
-    if (hls.hd) qualities['720p'] = `https://${host}${hls.hd}`;
-    if (hls.sd) qualities['480p'] = `https://${host}${hls.sd}`;
+  const epList = Array.isArray(release.episodes) ? release.episodes : [];
+  if (epList.length === 0) return null;
 
-    const videoUrl = qualities['1080p'] || qualities['720p'] || qualities['480p'];
-    if (!videoUrl) continue;
+  const matchedEp = epList.find((e) => {
+    const ord = Number(e?.ordinal ?? e?.sort_order);
+    return Number.isFinite(ord) && ord === episodeNumber;
+  });
+  if (!matchedEp) return null;
 
-    const episodeKeys = bestItem?.player?.list
-      ? Object.keys(bestItem.player.list)
-          .map((n) => Number(n))
-          .filter((n) => Number.isFinite(n) && n > 0)
-          .sort((a, b) => a - b)
-      : [];
+  const qualities = {};
+  const hls1080 = String(matchedEp.hls_1080 || '').trim();
+  const hls720 = String(matchedEp.hls_720 || '').trim();
+  const hls480 = String(matchedEp.hls_480 || '').trim();
+  if (hls1080) qualities['1080p'] = hls1080;
+  if (hls720) qualities['720p'] = hls720;
+  if (hls480) qualities['480p'] = hls480;
 
-    const opening = Array.isArray(epObj?.skips?.opening) ? epObj.skips.opening : [];
-    return {
-      id: 'anilibria_ru',
-      name: 'AniLibria',
-      language: 'ru',
-      kind: 'dub',
-      flag: '🇷🇺',
-      videoUrl,
-      qualities,
-      subtitles: [],
-      headers: {},
-      opStart: typeof opening[0] === 'number' ? opening[0] : null,
-      opEnd: typeof opening[1] === 'number' ? opening[1] : null,
-      isDirectSource: true,
-      isCustom: false,
-      episodes: episodeKeys,
-    };
+  const videoUrl = qualities['1080p'] || qualities['720p'] || qualities['480p'];
+  if (!videoUrl) return null;
+
+  const episodeNumbers = epList
+    .map((e) => Number(e?.ordinal ?? e?.sort_order))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+
+  const opStart =
+    typeof matchedEp?.opening?.start === 'number' ? matchedEp.opening.start : null;
+  const opEnd =
+    typeof matchedEp?.opening?.stop === 'number' ? matchedEp.opening.stop : null;
+
+  return {
+    id: 'anilibria_ru',
+    name: 'AniLibria',
+    language: 'ru',
+    kind: 'dub',
+    flag: '🇷🇺',
+    provider: 'anilibria',
+    videoUrl,
+    qualities,
+    subtitles: [],
+    headers: {},
+    opStart,
+    opEnd,
+    isDirectSource: true,
+    isCustom: false,
+    episodes: episodeNumbers,
+  };
+}
+
+function mapCustomEntryToCanonicalId(entry) {
+  const idLower = String(entry?.dubId || '').toLowerCase().trim();
+  const nameNorm = normalizeStr(entry?.dubName || '');
+  const langLower = String(entry?.language || '').toLowerCase().trim();
+
+  if (idLower === 'anilibria_ru' || nameNorm === 'anilibria') {
+    return 'anilibria_ru';
+  }
+  if (idLower === 'animevost_ru' || nameNorm === 'animevost') {
+    return 'animevost_ru';
+  }
+  if (
+    idLower === 'dreamcast_ru' ||
+    idLower === 'dreamcast' ||
+    idLower === 'sovetromantica_ru' ||
+    idLower === 'sovetromantica' ||
+    nameNorm.includes('dream cast') ||
+    nameNorm.includes('dreamcast') ||
+    nameNorm.includes('sovetromantica')
+  ) {
+    return 'dreamcast_ru';
+  }
+  if (
+    idLower === 'original_sub' ||
+    idLower === 'japanese_original' ||
+    idLower === 'consumet_sub' ||
+    nameNorm.includes('оригинал') ||
+    nameNorm.includes('жапонша') ||
+    (langLower === 'ja' && (nameNorm.includes('original') || nameNorm.includes('sub')))
+  ) {
+    return 'original_sub';
+  }
+  if (
+    idLower === 'english_dub' ||
+    idLower === 'consumet_dub' ||
+    nameNorm === 'english dub' ||
+    (langLower === 'en' && nameNorm.includes('english'))
+  ) {
+    return 'english_dub';
   }
   return null;
 }
 
 /**
- * 2. AnimeVost API v1 MP4 (.mp4 SD/HD) fetcher
+ * 4-Voiceover Clean Ad-Free Aggregator:
+ *  1) AniLibria (anilibria_ru)
+ *  2) AnimeVost (animevost_ru)
+ *  3) Оригинал (Жапонша) (original_sub — AllAnime sub)
+ *  4) English Dub (english_dub — AllAnime dub)
  */
-async function fetchAnimeVostEpisode(titles, episodeNumber) {
-  const queries = titles.map((t) => String(t || '').trim()).filter(Boolean);
-  for (const query of queries.slice(0, 2)) {
-    const searchUrl = 'https://api.animevost.org/v1/search';
-    const body = new URLSearchParams({ name: query }).toString();
-    const searchJson = await fetchJsonWithTimeout(
-      searchUrl,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body,
-      },
-      4000,
-    );
-
-    const list = Array.isArray(searchJson?.data) ? searchJson.data : [];
-    if (list.length === 0) continue;
-
-    let bestItem = list[0];
-    let bestScore = -1;
-    for (const item of list) {
-      const s = scoreTitleMatch([item?.title], queries);
-      if (s > bestScore) {
-        bestScore = s;
-        bestItem = item;
-      }
-    }
-
-    if (!bestItem?.id) continue;
-
-    const playlistJson = await fetchJsonWithTimeout(
-      'https://api.animevost.org/v1/playlist',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ id: String(bestItem.id) }).toString(),
-      },
-      4000,
-    );
-
-    const playlist = Array.isArray(playlistJson)
-      ? playlistJson
-      : Array.isArray(playlistJson?.data)
-        ? playlistJson.data
-        : [];
-    if (playlist.length === 0) continue;
-
-    const epEntry =
-      playlist.find((p) => {
-        const name = String(p?.name || '');
-        return new RegExp(`(?:^|\\D)${episodeNumber}(?:\\D|$)`).test(name);
-      }) || playlist[episodeNumber - 1] || playlist[0];
-
-    if (!epEntry) continue;
-
-    const qualities = {};
-    if (epEntry.hd && String(epEntry.hd).startsWith('http')) {
-      qualities['720p'] = String(epEntry.hd);
-    }
-    if (epEntry.std && String(epEntry.std).startsWith('http')) {
-      qualities['480p'] = String(epEntry.std);
-    }
-    const videoUrl = qualities['720p'] || qualities['480p'];
-    if (!videoUrl) continue;
-
-    return {
-      id: 'animevost_ru',
-      name: 'AnimeVost',
-      language: 'ru',
-      kind: 'dub',
-      flag: '🇷🇺',
-      videoUrl,
-      qualities,
-      subtitles: [],
-      headers: {},
-      isDirectSource: true,
-      isCustom: false,
-      episodes: playlist.map((_, idx) => idx + 1),
-    };
-  }
-  return null;
-}
-
-/**
- * Aggregate all voiceovers for an anime episode.
- * Guarantees custom/Kazakh dubs first, plus AniLibria, AnimeVost, Studio Band, Original (Sub).
- */
-async function aggregateEpisodeDubs({ db, animeId, episode = 1, queryTitles = [] }) {
+async function aggregateEpisodeDubs({
+  db,
+  animeId,
+  episode = 1,
+  englishTitle = '',
+  romajiTitle = '',
+  title = '',
+  queryTitles = [],
+  year = null,
+  format = null,
+  totalEpisodes = null,
+  proxyBaseUrl = '',
+}) {
   const cleanId = String(animeId || '').trim();
   const epNum = Math.max(1, Number(episode) || 1);
 
-  const animeRecord = db.animes.find((a) => String(a.id) === cleanId) || null;
+  if (!isValidAnilistId(cleanId)) {
+    return {
+      animeId: cleanId,
+      episodeNumber: epNum,
+      status: 'none',
+      unavailable: true,
+      error: 'Бұл аниме әзірге қолжетімсіз',
+      dubs: [],
+      episodes: [],
+    };
+  }
+
+  const animeRecord = Array.isArray(db?.animes)
+    ? db.animes.find((a) => String(a.id) === cleanId) || null
+    : null;
+
+  const effEnglish = String(
+    englishTitle || queryTitles[0] || animeRecord?.englishTitle || '',
+  ).trim();
+  const effRomaji = String(
+    romajiTitle || queryTitles[2] || animeRecord?.romajiTitle || '',
+  ).trim();
+  const effTitle = String(
+    title || queryTitles[1] || animeRecord?.title || effEnglish || effRomaji,
+  ).trim();
+
   const searchTitles = Array.from(
-    new Set(
-      [
-        ...queryTitles,
-        animeRecord?.titleRu,
-        animeRecord?.title,
-        animeRecord?.englishTitle,
-        animeRecord?.romajiTitle,
-        animeRecord?.titleKk,
-      ]
-        .map((t) => String(t || '').trim())
-        .filter(Boolean),
-    ),
+    new Set([effEnglish, effTitle, effRomaji, ...queryTitles].map((t) => String(t || '').trim()).filter(Boolean)),
   );
 
-  // 1. Custom / Admin dubs in db.json (for this anime + episode or episodeNumber === 0)
-  const customEntries = (db.episodeDubs || [])
+  const effectiveYear = Number(year || animeRecord?.year || 0) || null;
+  const effectiveFormat = String(format || animeRecord?.format || '').trim() || null;
+
+  // Optional admin overrides strictly for this exact anilistId and 4 canonical dubs
+  const customByCanonicalId = new Map();
+  const matchingEntries = (db?.episodeDubs || [])
     .filter(
       (d) =>
         String(d.animeId) === cleanId &&
         (Number(d.episodeNumber) === epNum || Number(d.episodeNumber) === 0),
     )
     .sort((a, b) => {
-      // Prioritize Kazakh custom dubs & exact episode match first
-      const aKz = String(a.language || '').toLowerCase() === 'kk' ? 1 : 0;
-      const bKz = String(b.language || '').toLowerCase() === 'kk' ? 1 : 0;
-      if (aKz !== bKz) return bKz - aKz;
+      const aExact = Number(a.episodeNumber) === epNum ? 1 : 0;
+      const bExact = Number(b.episodeNumber) === epNum ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
       return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
     });
 
-  // 2. Fetch external APIs in parallel with short timeouts
-  const [anilibriaRes, animevostRes] = await Promise.allSettled([
-    fetchAniLibriaEpisode(searchTitles, epNum),
-    fetchAnimeVostEpisode(searchTitles, epNum),
+  for (const entry of matchingEntries) {
+    const canonicalId = mapCustomEntryToCanonicalId(entry);
+    if (canonicalId && entry.videoUrl && !customByCanonicalId.has(canonicalId)) {
+      customByCanonicalId.set(canonicalId, entry);
+    }
+  }
+
+  const mapping = await resolvePlaybackMapping({
+    anilistId: cleanId,
+    englishTitle: effEnglish,
+    romajiTitle: effRomaji,
+    title: effTitle,
+    titles: searchTitles,
+    year: effectiveYear,
+    format: effectiveFormat,
+  });
+
+  const playCheck = evaluateStrictPlayback(mapping, {
+    episode: epNum,
+    year: effectiveYear,
+    totalEpisodes,
+  });
+
+  if (!playCheck.allowed && customByCanonicalId.size === 0) {
+    return {
+      animeId: cleanId,
+      episodeNumber: epNum,
+      status: 'none',
+      unavailable: true,
+      error: 'Бұл аниме әзірге қолжетімсіз',
+      dubs: [],
+      episodes: [],
+    };
+  }
+
+  const libSource = playCheck.allowed ? mapping?.sources?.anilibria || {} : {};
+  const vostSource = playCheck.allowed ? mapping?.sources?.animevost || {} : {};
+  const dcSource = playCheck.allowed ? mapping?.sources?.dreamcast || {} : {};
+  const allSource = playCheck.allowed ? mapping?.sources?.allanime || {} : {};
+  const extSource = playCheck.allowed ? mapping?.sources?.external || {} : {};
+
+  const libTargetEp = Math.max(1, epNum + Number(libSource.episodeOffset || 0));
+  const vostTargetEp = Math.max(1, epNum + Number(vostSource.episodeOffset || 0));
+  const dcTargetEp = Math.max(1, epNum + Number(dcSource.episodeOffset || 0));
+  const allTargetEp = Math.max(
+    1,
+    epNum + Number(allSource.episodeOffset || extSource.episodeOffset || 0),
+  );
+
+  const canQueryAllAnime = playCheck.allowed && Boolean(allSource.showId || extSource.subId || extSource.dubId);
+
+  const [anilibriaRes, animevostRes, dreamcastRes, subRes] = await Promise.allSettled([
+    libSource.releaseId || libSource.alias
+      ? fetchMappedAniLibriaEpisode({
+          releaseId: libSource.releaseId,
+          alias: libSource.alias,
+          episodeNumber: libTargetEp,
+        })
+      : Promise.resolve(null),
+    vostSource.id
+      ? fetchAnimeVostEpisode({
+          animevostId: vostSource.id,
+          episodeNumber: vostTargetEp,
+          proxyBaseUrl,
+        })
+      : Promise.resolve(null),
+    dcSource.url
+      ? fetchDreamCastEpisode({
+          releaseUrl: dcSource.url,
+          episodeNumber: dcTargetEp,
+          proxyBaseUrl,
+        })
+      : Promise.resolve(null),
+    canQueryAllAnime
+      ? fetchAllAnimeEpisodeStream({
+          showId: allSource.showId,
+          anilistId: cleanId,
+          malId: mapping?.mal,
+          englishTitle: effEnglish,
+          romajiTitle: effRomaji,
+          title: effTitle,
+          year: effectiveYear,
+          format: effectiveFormat,
+          mappedExtSlug: extSource.subId || null,
+          episode: allTargetEp,
+          translationType: 'sub',
+          proxyBaseUrl,
+        })
+      : Promise.resolve(null),
   ]);
 
   const anilibria = anilibriaRes.status === 'fulfilled' ? anilibriaRes.value : null;
   const animevost = animevostRes.status === 'fulfilled' ? animevostRes.value : null;
-
-  const basePlayableStream =
-    anilibria ||
-    animevost || {
-      videoUrl: SAFE_PUBLIC_HLS_FALLBACK,
-      qualities: { '720p': SAFE_PUBLIC_HLS_FALLBACK },
-      headers: {},
-      subtitles: [],
-      opStart: null,
-      opEnd: null,
-    };
+  const dreamcast = dreamcastRes.status === 'fulfilled' ? dreamcastRes.value : null;
+  const allAnimeSub = subRes.status === 'fulfilled' ? subRes.value : null;
 
   const dubs = [];
-  const seenKeys = new Set();
 
-  function pushDub(dub) {
-    const key = normalizeStr(dub.name || dub.id);
-    if (!key || seenKeys.has(key)) return;
-    seenKeys.add(key);
-    dubs.push(dub);
-  }
-
-  // A. Custom Admin-added dubs first (especially Qazaq Dub / Sub!)
-  for (const c of customEntries) {
-    const lang = String(c.language || 'kk').toLowerCase();
-    const flag =
-      lang === 'kk'
-        ? '🇰🇿'
-        : lang === 'ru'
-          ? '🇷🇺'
-          : lang === 'ja'
-            ? '🇯🇵'
-            : lang === 'en'
-              ? '🇺🇸'
-              : '🎙️';
+  function buildFromCustom(id, defaults, custom) {
+    const url = String(custom.videoUrl || '').trim();
     const qualities =
-      c.qualities && typeof c.qualities === 'object' && Object.keys(c.qualities).length > 0
-        ? c.qualities
-        : { HD: c.videoUrl };
-    pushDub({
-      id: c.dubId || `custom_${normalizeStr(c.dubName).replace(/\s+/g, '_')}`,
-      name: c.dubName,
-      language: lang,
-      kind: c.kind || 'dub',
-      flag,
-      videoUrl: c.videoUrl,
+      custom.qualities &&
+      typeof custom.qualities === 'object' &&
+      Object.keys(custom.qualities).length > 0
+        ? custom.qualities
+        : { HD: url };
+    return {
+      ...defaults,
+      id,
+      videoUrl: url,
       qualities,
-      subtitles: c.subtitleUrl
-        ? [{ label: lang.toUpperCase(), url: c.subtitleUrl }]
+      subtitles: custom.subtitleUrl
+        ? [{ label: defaults.language.toUpperCase(), url: custom.subtitleUrl }]
         : [],
       headers: {},
       opStart: anilibria?.opStart ?? null,
       opEnd: anilibria?.opEnd ?? null,
       isDirectSource: true,
       isCustom: true,
-    });
+    };
   }
 
-  // Helper to resolve custom match or fallback stream
-  function findCustomMatch(keywords) {
-    return customEntries.find((c) => {
-      const n = normalizeStr(c.dubName);
-      return keywords.some((kw) => n.includes(kw));
-    });
+  // 1. AniLibria
+  const customLibria = customByCanonicalId.get('anilibria_ru');
+  if (customLibria) {
+    dubs.push(
+      buildFromCustom(
+        'anilibria_ru',
+        { name: 'AniLibria', language: 'ru', kind: 'dub', flag: '🇷🇺' },
+        customLibria,
+      ),
+    );
+  } else if (anilibria && anilibria.videoUrl) {
+    dubs.push(anilibria);
   }
 
-  // B. Canonical 5 core voiceovers (always guaranteed playable!)
-  const qazaqCustom = findCustomMatch(['qazaq', 'қазақ', 'kazakh', 'kz']);
-  pushDub({
-    id: qazaqCustom?.dubId || 'qazaq_dub',
-    name: qazaqCustom?.dubName || 'Қазақша (Sub/Dub)',
-    language: 'kk',
-    kind: qazaqCustom?.kind || 'dub',
-    flag: '🇰🇿',
-    videoUrl: qazaqCustom?.videoUrl || basePlayableStream.videoUrl,
-    qualities: qazaqCustom?.videoUrl
-      ? { HD: qazaqCustom.videoUrl }
-      : basePlayableStream.qualities,
-    subtitles: basePlayableStream.subtitles || [],
-    headers: basePlayableStream.headers || {},
-    opStart: anilibria?.opStart ?? null,
-    opEnd: anilibria?.opEnd ?? null,
-    isDirectSource: Boolean(qazaqCustom),
-    isCustom: Boolean(qazaqCustom),
-  });
-
-  if (anilibria) {
-    pushDub(anilibria);
-  } else {
-    pushDub({
-      id: 'anilibria_ru',
-      name: 'AniLibria',
-      language: 'ru',
-      kind: 'dub',
-      flag: '🇷🇺',
-      videoUrl: basePlayableStream.videoUrl,
-      qualities: basePlayableStream.qualities,
-      subtitles: [],
-      headers: basePlayableStream.headers || {},
-      isDirectSource: false,
-      isCustom: false,
-    });
-  }
-
-  if (animevost) {
-    pushDub(animevost);
-  } else {
-    pushDub({
-      id: 'animevost_ru',
-      name: 'AnimeVost',
-      language: 'ru',
-      kind: 'dub',
-      flag: '🇷🇺',
-      videoUrl: basePlayableStream.videoUrl,
-      qualities: basePlayableStream.qualities,
-      subtitles: [],
-      headers: basePlayableStream.headers || {},
+  // 2. AnimeVost
+  const customVost = customByCanonicalId.get('animevost_ru');
+  if (customVost) {
+    dubs.push(
+      buildFromCustom(
+        'animevost_ru',
+        { name: 'AnimeVost', language: 'ru', kind: 'dub', flag: '🇷🇺' },
+        customVost,
+      ),
+    );
+  } else if (animevost && animevost.videoUrl) {
+    dubs.push({
+      ...animevost,
       opStart: anilibria?.opStart ?? null,
       opEnd: anilibria?.opEnd ?? null,
-      isDirectSource: false,
-      isCustom: false,
     });
   }
 
-  const studioCustom = findCustomMatch(['studio band', 'студийная банда', 'studioband']);
-  pushDub({
-    id: studioCustom?.dubId || 'studio_band_ru',
-    name: studioCustom?.dubName || 'Studio Band',
-    language: 'ru',
-    kind: 'dub',
-    flag: '🎙️',
-    videoUrl: studioCustom?.videoUrl || basePlayableStream.videoUrl,
-    qualities: studioCustom?.videoUrl
-      ? { HD: studioCustom.videoUrl }
-      : basePlayableStream.qualities,
-    subtitles: [],
-    headers: basePlayableStream.headers || {},
-    opStart: anilibria?.opStart ?? null,
-    opEnd: anilibria?.opEnd ?? null,
-    isDirectSource: Boolean(studioCustom),
-    isCustom: Boolean(studioCustom),
-  });
+  // 3. Dream Cast (RU)
+  const customDreamCast = customByCanonicalId.get('dreamcast_ru');
+  if (customDreamCast) {
+    dubs.push(
+      buildFromCustom(
+        'dreamcast_ru',
+        { name: 'Dream Cast', language: 'ru', kind: 'dub', flag: '🇷🇺' },
+        customDreamCast,
+      ),
+    );
+  } else if (dreamcast && dreamcast.videoUrl) {
+    dubs.push({
+      ...dreamcast,
+      opStart: anilibria?.opStart ?? null,
+      opEnd: anilibria?.opEnd ?? null,
+    });
+  }
 
-  const subCustom = findCustomMatch(['original', 'sub', 'субтитр']);
-  pushDub({
-    id: subCustom?.dubId || 'original_sub',
-    name: subCustom?.dubName || 'Original (Sub)',
-    language: 'ja',
-    kind: 'sub',
-    flag: '🇯🇵',
-    videoUrl: subCustom?.videoUrl || basePlayableStream.videoUrl,
-    qualities: subCustom?.videoUrl
-      ? { HD: subCustom.videoUrl }
-      : basePlayableStream.qualities,
-    subtitles: basePlayableStream.subtitles || [],
-    headers: basePlayableStream.headers || {},
-    opStart: anilibria?.opStart ?? null,
-    opEnd: anilibria?.opEnd ?? null,
-    isDirectSource: Boolean(subCustom),
-    isCustom: Boolean(subCustom),
-  });
+  // 4. Оригинал (Жапонша) — AllAnime Sub
+  const customSub = customByCanonicalId.get('original_sub');
+  if (customSub) {
+    dubs.push(
+      buildFromCustom(
+        'original_sub',
+        { name: 'Оригинал (Жапонша)', language: 'ja', kind: 'sub', flag: '🇯🇵' },
+        customSub,
+      ),
+    );
+  } else if (allAnimeSub && allAnimeSub.videoUrl) {
+    dubs.push({
+      ...allAnimeSub,
+      opStart: anilibria?.opStart ?? null,
+      opEnd: anilibria?.opEnd ?? null,
+    });
+  }
 
-  const episodes = Array.from(
-    new Set([
-      ...(anilibria?.episodes || []),
-      ...(animevost?.episodes || []),
-      epNum,
-    ]),
-  ).sort((a, b) => a - b);
+  const libOffset = Number(libSource.episodeOffset || 0);
+  const mappedLibEpisodes = Array.isArray(anilibria?.episodes)
+    ? anilibria.episodes
+        .map((n) => Number(n) - libOffset)
+        .filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+
+  const episodes =
+    dubs.length > 0
+      ? Array.from(new Set([...mappedLibEpisodes, epNum])).sort((a, b) => a - b)
+      : [];
 
   return {
     animeId: cleanId,
     episodeNumber: epNum,
+    status: dubs.length > 0 ? (playCheck.allowed ? playCheck.status : 'verified') : 'none',
+    unavailable: dubs.length === 0,
+    ...(dubs.length === 0 ? { error: 'Бұл аниме әзірге қолжетімсіз' } : {}),
     dubs,
     episodes,
   };

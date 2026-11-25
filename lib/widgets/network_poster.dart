@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
+import '../utils/platform_layout.dart';
 import 'shimmer_skeleton.dart';
 
 /// Желі суреті: жүктелу/қате кезінде қою-сұр (#121212) контейнер мен белгіше көрсетеді.
@@ -48,7 +49,7 @@ class NetworkPoster extends StatelessWidget {
       return _buildFallbackPlaceholder(context);
     }
 
-    final bool isMobile = MediaQuery.sizeOf(context).width < 850;
+    final bool isMobile = PlatformLayout.isMobileLayout(context);
     if (isMobile && cleanUrl.contains('image.tmdb.org/t/p/original')) {
       cleanUrl = cleanUrl.replaceFirst(
         'image.tmdb.org/t/p/original',

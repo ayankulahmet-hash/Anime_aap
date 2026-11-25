@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/localization/app_localizations.dart';
@@ -13,9 +14,15 @@ import 'data/watch_history_state.dart';
 import 'screens/main_shell.dart';
 import 'services/auth_service.dart';
 import 'theme/theme_controller.dart';
+import 'utils/platform_layout.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (PlatformLayout.isMobilePlatform) {
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+    ]);
+  }
   await localeNotifier.loadSavedLanguage();
   await themeController.init();
   await authService.init();
@@ -28,6 +35,7 @@ Future<void> main() async {
 class ArigatoApp extends StatelessWidget {
   const ArigatoApp({super.key});
 
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([
