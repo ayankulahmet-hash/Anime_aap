@@ -50,201 +50,22 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
     super.dispose();
   }
 
-  Future<Map<String, String>?> _promptGoogleSignUp() async {
-    final emailCtrl = TextEditingController(
-      text: _emailController.text.trim().isNotEmpty
-          ? _emailController.text.trim()
-          : 'google.user@gmail.com',
-    );
-    final nameCtrl = TextEditingController(
-      text: _usernameController.text.trim().isNotEmpty
-          ? _usernameController.text.trim()
-          : 'Google User',
-    );
-    final avatarCtrl = TextEditingController();
-
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (dialogCtx) {
-        final theme = Theme.of(dialogCtx);
-        final colors = AppColors.of(dialogCtx);
-        return AlertDialog(
-          backgroundColor: theme.cardColor,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: colors.border),
-          ),
-          title: Text(
-            AppLocalizations.t('register_google_btn'),
-            style: GoogleFonts.lato(
-              color: theme.colorScheme.onSurface,
-              fontWeight: FontWeight.w800,
-              fontSize: 18,
-            ),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
-                  decoration: InputDecoration(
-                    labelText: AppLocalizations.t('register_username_label'),
-                    filled: true,
-                    fillColor: colors.secondarySurface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
-                  decoration: InputDecoration(
-                    labelText: AppLocalizations.t('login_email_label'),
-                    filled: true,
-                    fillColor: colors.secondarySurface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: avatarCtrl,
-                  keyboardType: TextInputType.url,
-                  style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
-                  decoration: InputDecoration(
-                    labelText: AppLocalizations.t('avatar_url_optional'),
-                    hintText: 'https://...',
-                    filled: true,
-                    fillColor: colors.secondarySurface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(),
-              child: Text(
-                AppLocalizations.t('cancel'),
-                style: GoogleFonts.lato(color: colors.secondaryText),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                Navigator.of(dialogCtx).pop({
-                  'name': nameCtrl.text.trim(),
-                  'email': emailCtrl.text.trim().toLowerCase(),
-                  'avatarUrl': avatarCtrl.text.trim(),
-                });
-              },
-              child: Text(AppLocalizations.t('onboarding_continue')),
-            ),
-          ],
-        );
-      },
-    );
-
-    emailCtrl.dispose();
-    nameCtrl.dispose();
-    avatarCtrl.dispose();
-    return result;
-  }
-
   Future<void> _onSocialSignUp(String provider) async {
-    final String slug = provider.trim().toLowerCase();
-    String email = _emailController.text.trim().isNotEmpty
-        ? _emailController.text.trim().toLowerCase()
-        : '$slug.user@arigato.app';
-    String name = _usernameController.text.trim().isNotEmpty
-        ? _usernameController.text.trim()
-        : '$provider User';
-    String avatarUrl = authService.avatarUrlNotifier.value;
-
-    if (slug == 'google') {
-      final picked = await _promptGoogleSignUp();
-      if (picked == null || !mounted) return;
-      if ((picked['email'] ?? '').isNotEmpty) email = picked['email']!;
-      if ((picked['name'] ?? '').isNotEmpty) name = picked['name']!;
-      if ((picked['avatarUrl'] ?? '').isNotEmpty) avatarUrl = picked['avatarUrl']!;
-    }
-
-    final favoriteGenres = await ApiService.loadFavoriteGenres();
-    final AuthApiResult authRes = slug == 'google'
-        ? await ApiService.loginWithGoogle(
-            email: email,
-            name: name,
-            avatarUrl: avatarUrl,
-            favoriteGenres: favoriteGenres,
-          )
-        : await ApiService.registerWithEmail(
-            name: name,
-            email: email,
-            favoriteGenres: favoriteGenres,
-            avatarUrl: avatarUrl,
-          );
-
     if (!mounted) return;
-
-    if (authRes.isBanned) {
-      _showValidationError(
-        authRes.message.isNotEmpty
-            ? authRes.message
-            : AppLocalizations.t('auth_account_blocked'),
-      );
-      return;
-    }
-
-    if (!authRes.success && !authRes.offline) {
-      _showValidationError(authRes.message);
-      return;
-    }
-
-    final String serverName =
-        (authRes.user?['name'] ?? name).toString().trim();
-    final String serverAvatar =
-        (authRes.user?['avatarUrl'] ?? avatarUrl).toString().trim();
-
-    await authService.signInWithSession(
-      username: serverName.isNotEmpty ? serverName : name,
-      email: email,
-      avatarUrl: serverAvatar.isNotEmpty ? serverAvatar : null,
-      serverUser: authRes.user,
-    );
-    if (!mounted) return;
-
+    final theme = Theme.of(context);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           content: Text(
-            AppLocalizations.tp(
-              'register_social_toast',
-              {'provider': provider},
-            ),
-            style: GoogleFonts.lato(
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
+            AppLocalizations.t('feature_unavailable_now'),
+            style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
           ),
-          backgroundColor: Theme.of(context).cardColor,
+          backgroundColor: theme.cardColor,
           behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1400),
+          duration: const Duration(seconds: 2),
         ),
       );
-
-    _navigateToHome();
   }
 
   void _showValidationError(String message) {
@@ -291,20 +112,21 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
       return;
     }
 
+    final String rawName = _usernameController.text.trim();
+    if (rawName.isEmpty ||
+        rawName.contains('@') ||
+        rawName.toLowerCase() == rawEmail) {
+      _showValidationError(AppLocalizations.t('auth_name_required'));
+      return;
+    }
+
     setState(() {
       _errorText = null;
     });
 
-    final String rawName = _usernameController.text.trim();
-    final String resolvedName = rawName.isNotEmpty
-        ? rawName
-        : (rawEmail.contains('@')
-            ? rawEmail.split('@').first
-            : 'Arigato Member');
-
     final favoriteGenres = await ApiService.loadFavoriteGenres();
     final AuthApiResult regRes = await ApiService.registerWithEmail(
-      name: resolvedName,
+      name: rawName,
       email: rawEmail,
       password: password,
       favoriteGenres: favoriteGenres,
@@ -322,13 +144,18 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
       return;
     }
 
-    if (!regRes.success && !regRes.offline) {
-      _showValidationError(regRes.message);
+    if (!regRes.success) {
+      final String msg = regRes.statusCode == 409
+          ? AppLocalizations.t('auth_email_already_registered')
+          : (regRes.message.isNotEmpty
+              ? regRes.message
+              : AppLocalizations.t('error_state_generic'));
+      _showValidationError(msg);
       return;
     }
 
     await authService.signInWithSession(
-      username: resolvedName,
+      username: rawName,
       email: rawEmail,
       serverUser: regRes.user,
     );
@@ -371,7 +198,14 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
   }
 
   void _continueWideRegistrationToGenres() {
+    final String rawName = _usernameController.text.trim();
     final String rawEmail = _emailController.text.trim().toLowerCase();
+    if (rawName.isEmpty ||
+        rawName.contains('@') ||
+        rawName.toLowerCase() == rawEmail) {
+      _showValidationError(AppLocalizations.t('auth_name_required'));
+      return;
+    }
     final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
     if (rawEmail.isEmpty || !emailRegex.hasMatch(rawEmail)) {
       _showValidationError(AppLocalizations.t('register_email_invalid'));
@@ -382,18 +216,12 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
       _showValidationError(AppLocalizations.t('register_password_short'));
       return;
     }
-    final String rawName = _usernameController.text.trim();
-    final String resolvedName = rawName.isNotEmpty
-        ? rawName
-        : (rawEmail.contains('@')
-            ? rawEmail.split('@').first
-            : 'Arigato Member');
 
     setState(() => _errorText = null);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => OnboardingEmotionScreen(
-          pendingName: resolvedName,
+          pendingName: rawName,
           pendingEmail: rawEmail,
           pendingPassword: password,
         ),

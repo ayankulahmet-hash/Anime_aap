@@ -556,7 +556,7 @@ class LocalAuthService implements AuthService {
       final updated = existing.copyWith(avatarUrl: cleanAvatar);
       await _persistSession(prefs, updated);
       unawaited(
-        ApiService.registerUser(
+        ApiService.updateUserProfile(
           name: updated.username,
           email: updated.email,
           avatarUrl: cleanAvatar,
@@ -573,7 +573,7 @@ class LocalAuthService implements AuthService {
     final updated = existing.copyWith(language: langCode);
     await _persistSession(prefs, updated);
     unawaited(
-      ApiService.registerUser(
+      ApiService.updateUserProfile(
         name: updated.username,
         email: updated.email,
         avatarUrl: updated.avatarUrl,

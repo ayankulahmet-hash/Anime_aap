@@ -681,5 +681,9 @@
   "detail_select_episode_hint": "Выберите серию для просмотра",
   "nav_home_short": "Главная",
   "title_popular_anime": "Популярные аниме",
-  "title_top_rated_short": "Топ рейтинга"
+  "title_top_rated_short": "Топ рейтинга",
+  "auth_invalid_credentials_msg": "Аккаунт не найден или неверный пароль",
+  "auth_email_already_registered": "Эта почта уже зарегистрирована",
+  "auth_name_required": "Введите ваше имя",
+  "feature_unavailable_now": "Эта функция сейчас не работает"
 }

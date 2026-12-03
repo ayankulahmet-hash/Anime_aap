@@ -122,11 +122,26 @@ class _OnboardingEmotionScreenState extends State<OnboardingEmotionScreen> {
 
     setState(() => _isFinishingRegistration = true);
     try {
-      final String resolvedName = (widget.pendingName ?? '').trim().isNotEmpty
-          ? widget.pendingName!.trim()
-          : (pendingEmail.contains('@')
-              ? pendingEmail.split('@').first
-              : 'Arigato Member');
+      final String resolvedName = (widget.pendingName ?? '').trim();
+      if (resolvedName.isEmpty ||
+          resolvedName.contains('@') ||
+          resolvedName.toLowerCase() == pendingEmail.toLowerCase()) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.t('auth_name_required'),
+                style: GoogleFonts.lato(color: Colors.white),
+              ),
+              backgroundColor: AppColors.error,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+
       final AuthApiResult regRes = await ApiService.registerWithEmail(
         name: resolvedName,
         email: pendingEmail,
@@ -136,15 +151,18 @@ class _OnboardingEmotionScreenState extends State<OnboardingEmotionScreen> {
       );
       if (!mounted) return;
 
-      if (regRes.isBanned || (!regRes.success && !regRes.offline)) {
+      if (regRes.isBanned || !regRes.success) {
+        final String errMsg = regRes.statusCode == 409
+            ? AppLocalizations.t('auth_email_already_registered')
+            : (regRes.message.isNotEmpty
+                ? regRes.message
+                : AppLocalizations.t('error_load_data'));
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
               content: Text(
-                regRes.message.isNotEmpty
-                    ? regRes.message
-                    : AppLocalizations.t('error_load_data'),
+                errMsg,
                 style: GoogleFonts.lato(color: Colors.white),
               ),
               backgroundColor: AppColors.error,

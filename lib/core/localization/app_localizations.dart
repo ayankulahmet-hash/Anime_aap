@@ -3433,6 +3433,26 @@ class AppLocalizations {
       'ru': 'Топ рейтинга',
       'en': 'Top Rated',
     },
+    'auth_invalid_credentials_msg': {
+      'kk': 'Мұндай аккаунт табылмады немесе құпиясөз қате',
+      'ru': 'Аккаунт не найден или неверный пароль',
+      'en': 'Account not found or incorrect password',
+    },
+    'auth_email_already_registered': {
+      'kk': 'Бұл почта бұрын тіркелген',
+      'ru': 'Эта почта уже зарегистрирована',
+      'en': 'This email is already registered',
+    },
+    'auth_name_required': {
+      'kk': 'Аты-жөніңізді енгізіңіз',
+      'ru': 'Введите ваше имя',
+      'en': 'Please enter your name',
+    },
+    'feature_unavailable_now': {
+      'kk': 'Бұл функция қазір жұмыс істемейді',
+      'ru': 'Эта функция сейчас не работает',
+      'en': 'This feature is currently unavailable',
+    },
   };
 
   /// Жанр атауларының 3 тілдегі аудармасы (AniList ағылшын кілттері бойынша).

@@ -681,5 +681,9 @@
   "detail_select_episode_hint": "Көру үшін серияны таңдаңыз",
   "nav_home_short": "Басты",
   "title_popular_anime": "Танымал анимелер",
-  "title_top_rated_short": "Үздік рейтинг"
+  "title_top_rated_short": "Үздік рейтинг",
+  "auth_invalid_credentials_msg": "Мұндай аккаунт табылмады немесе құпиясөз қате",
+  "auth_email_already_registered": "Бұл почта бұрын тіркелген",
+  "auth_name_required": "Аты-жөніңізді енгізіңіз",
+  "feature_unavailable_now": "Бұл функция қазір жұмыс істемейді"
 }

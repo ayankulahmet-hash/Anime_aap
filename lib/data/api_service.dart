@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/localization/app_localizations.dart';
 import '../core/localization/locale_provider.dart';
 import '../models/anime_model.dart';
 import 'watch_history_state.dart';
@@ -546,7 +547,7 @@ class ApiService {
     return const [];
   }
 
-  /// `POST /api/auth/register` — Email арқылы тіркелу (Ban тексеруімен).
+  /// `POST /api/auth/register` — Тек жаңа аккаунт тіркеу (409 Duplicate / Ban тексеруімен).
   static Future<AuthApiResult> registerWithEmail({
     String? id,
     required String name,
@@ -558,8 +559,36 @@ class ApiService {
     DateTime? registeredAt,
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
-    if (disableNetworkSync || normalizedEmail.isEmpty) {
-      return const AuthApiResult(success: true, offline: true);
+    final cleanName = name.trim();
+    if (normalizedEmail.isEmpty || !normalizedEmail.contains('@')) {
+      return AuthApiResult(
+        success: false,
+        statusCode: 400,
+        message: AppLocalizations.t('register_email_invalid'),
+      );
+    }
+    if (cleanName.isEmpty ||
+        cleanName.contains('@') ||
+        cleanName.toLowerCase() == normalizedEmail) {
+      return AuthApiResult(
+        success: false,
+        statusCode: 400,
+        message: AppLocalizations.t('auth_name_required'),
+      );
+    }
+    if ((password ?? '').length < 6) {
+      return AuthApiResult(
+        success: false,
+        statusCode: 400,
+        message: AppLocalizations.t('register_password_short'),
+      );
+    }
+    if (disableNetworkSync) {
+      return AuthApiResult(
+        success: false,
+        offline: true,
+        message: AppLocalizations.t('error_state_server_unreachable'),
+      );
     }
 
     try {
@@ -575,8 +604,6 @@ class ApiService {
       final cleanId = (id ?? '').trim().isNotEmpty
           ? id!.trim()
           : 'usr_${DateTime.now().millisecondsSinceEpoch}';
-      final cleanName =
-          name.trim().isNotEmpty ? name.trim() : normalizedEmail.split('@').first;
       final cleanAvatar = (avatarUrl ?? '').trim();
       final timestamp =
           (registeredAt ?? DateTime.now()).toUtc().toIso8601String();
@@ -590,7 +617,7 @@ class ApiService {
               'id': cleanId,
               'name': cleanName,
               'email': normalizedEmail,
-              if (password != null && password.isNotEmpty) 'password': password,
+              'password': password,
               'favoriteGenres': genresToSend,
               if (cleanAvatar.isNotEmpty) 'avatarUrl': cleanAvatar,
               if (language != null && language.trim().isNotEmpty)
@@ -602,7 +629,8 @@ class ApiService {
 
       final decoded = _tryDecodeMap(res);
       if (res.statusCode == 403 || decoded?['isBanned'] == true) {
-        final msg = (decoded?['error'] ?? 'Сіздің аккаунтыңыз бұғатталған')
+        final msg = (decoded?['error'] ??
+                AppLocalizations.t('auth_account_blocked'))
             .toString();
         bannedMessageNotifier.value = msg;
         return AuthApiResult(
@@ -610,6 +638,14 @@ class ApiService {
           isBanned: true,
           statusCode: 403,
           message: msg,
+        );
+      }
+
+      if (res.statusCode == 409 || decoded?['code'] == 'ALREADY_REGISTERED') {
+        return AuthApiResult(
+          success: false,
+          statusCode: 409,
+          message: AppLocalizations.t('auth_email_already_registered'),
         );
       }
 
@@ -622,25 +658,49 @@ class ApiService {
         );
       }
 
+      final String code = (decoded?['code'] ?? '').toString();
+      final String errMsg = code == 'NAME_REQUIRED'
+          ? AppLocalizations.t('auth_name_required')
+          : (decoded?['error'] ?? AppLocalizations.t('error_state_generic'))
+              .toString();
       return AuthApiResult(
         success: false,
         statusCode: res.statusCode,
-        message: (decoded?['error'] ?? 'Тіркелу қатесі').toString(),
+        message: errMsg,
       );
     } catch (e) {
       debugPrint('[ApiService] registerWithEmail offline/error: $e');
-      return const AuthApiResult(success: true, offline: true);
+      return AuthApiResult(
+        success: false,
+        offline: true,
+        message: AppLocalizations.t('error_state_server_unreachable'),
+      );
     }
   }
 
-  /// `POST /api/auth/login` — Email & құпиясөзбен кіру (403 Ban тексеруімен).
+  /// `POST /api/auth/login` — Тек бұрын тіркелген аккаунтқа Email + құпиясөзбен кіру.
+  /// Базада жоқ аккаунтты ЕШҚАШАН автоматты ашпайды.
   static Future<AuthApiResult> loginWithEmail({
     required String email,
     String? password,
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
-    if (disableNetworkSync || normalizedEmail.isEmpty) {
-      return const AuthApiResult(success: true, offline: true);
+    final rawPassword = password ?? '';
+    if (normalizedEmail.isEmpty ||
+        !normalizedEmail.contains('@') ||
+        rawPassword.isEmpty) {
+      return AuthApiResult(
+        success: false,
+        statusCode: 400,
+        message: AppLocalizations.t('auth_invalid_credentials_msg'),
+      );
+    }
+    if (disableNetworkSync) {
+      return AuthApiResult(
+        success: false,
+        offline: true,
+        message: AppLocalizations.t('error_state_server_unreachable'),
+      );
     }
 
     try {
@@ -651,14 +711,15 @@ class ApiService {
             headers: _jsonHeaders,
             body: jsonEncode({
               'email': normalizedEmail,
-              if (password != null && password.isNotEmpty) 'password': password,
+              'password': rawPassword,
             }),
           )
           .timeout(defaultTimeout);
 
       final decoded = _tryDecodeMap(res);
       if (res.statusCode == 403 || decoded?['isBanned'] == true) {
-        final msg = (decoded?['error'] ?? 'Сіздің аккаунтыңыз бұғатталған')
+        final msg = (decoded?['error'] ??
+                AppLocalizations.t('auth_account_blocked'))
             .toString();
         bannedMessageNotifier.value = msg;
         return AuthApiResult(
@@ -678,80 +739,87 @@ class ApiService {
         );
       }
 
+      if (res.statusCode == 401 || res.statusCode == 404) {
+        return AuthApiResult(
+          success: false,
+          statusCode: res.statusCode,
+          message: AppLocalizations.t('auth_invalid_credentials_msg'),
+        );
+      }
+
       return AuthApiResult(
         success: false,
         statusCode: res.statusCode,
-        message: (decoded?['error'] ?? 'Кіру қатесі').toString(),
+        message: (decoded?['error'] ??
+                AppLocalizations.t('auth_invalid_credentials_msg'))
+            .toString(),
       );
     } catch (e) {
       debugPrint('[ApiService] loginWithEmail offline/error: $e');
-      return const AuthApiResult(success: true, offline: true);
+      return AuthApiResult(
+        success: false,
+        offline: true,
+        message: AppLocalizations.t('error_state_server_unreachable'),
+      );
     }
   }
 
-  /// `POST /api/auth/google` — Google арқылы кіру (email, аты, фото, Ban тексеру).
+  /// `POST /api/auth/google` — Уақытша өшірілген: ешқандай API сұрауы жіберілмейді,
+  /// ешқандай аккаунт ашылмайды.
   static Future<AuthApiResult> loginWithGoogle({
     required String email,
     required String name,
     String? avatarUrl,
     List<String> favoriteGenres = const [],
   }) async {
-    final normalizedEmail = email.trim().toLowerCase();
-    if (disableNetworkSync || normalizedEmail.isEmpty) {
-      return const AuthApiResult(success: true, offline: true);
-    }
+    return AuthApiResult(
+      success: false,
+      statusCode: 503,
+      message: AppLocalizations.t('feature_unavailable_now'),
+    );
+  }
 
+  /// `PATCH /api/users/profile` — Тек бұрыннан бар қолданушы профилін жаңарту
+  /// (аватар, тіл, сүйікті жанрлар). Ешқашан жаңа аккаунт ашпайды.
+  static Future<bool> updateUserProfile({
+    String? name,
+    required String email,
+    List<String>? favoriteGenres,
+    String? avatarUrl,
+    String? language,
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    if (disableNetworkSync || normalizedEmail.isEmpty) return false;
     try {
-      final genresToSend = favoriteGenres.isNotEmpty
-          ? favoriteGenres
-          : await loadFavoriteGenres();
-      final uri = Uri.parse('$baseUrl/auth/google');
+      final payload = <String, dynamic>{
+        'email': normalizedEmail,
+        if (name != null &&
+            name.trim().isNotEmpty &&
+            !name.trim().contains('@'))
+          'name': name.trim(),
+        if (avatarUrl != null) 'avatarUrl': avatarUrl.trim(),
+        if (language != null && language.trim().isNotEmpty)
+          'language': language.trim(),
+        if (favoriteGenres != null && favoriteGenres.isNotEmpty)
+          'favoriteGenres': favoriteGenres
+              .map((g) => g.trim())
+              .where((g) => g.isNotEmpty)
+              .toSet()
+              .toList(),
+      };
+      final uri = Uri.parse('$baseUrl/users/profile');
       final res = await http
-          .post(
+          .patch(
             uri,
             headers: _jsonHeaders,
-            body: jsonEncode({
-              'email': normalizedEmail,
-              'name': name.trim().isNotEmpty
-                  ? name.trim()
-                  : normalizedEmail.split('@').first,
-              if ((avatarUrl ?? '').trim().isNotEmpty)
-                'avatarUrl': avatarUrl!.trim(),
-              'favoriteGenres': genresToSend,
-            }),
+            body: jsonEncode(payload),
           )
           .timeout(defaultTimeout);
-
-      final decoded = _tryDecodeMap(res);
-      if (res.statusCode == 403 || decoded?['isBanned'] == true) {
-        final msg = (decoded?['error'] ?? 'Сіздің аккаунтыңыз бұғатталған')
-            .toString();
-        bannedMessageNotifier.value = msg;
-        return AuthApiResult(
-          success: false,
-          isBanned: true,
-          statusCode: 403,
-          message: msg,
-        );
-      }
-
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        final userMap = _extractMap(decoded);
-        return AuthApiResult(
-          success: true,
-          statusCode: res.statusCode,
-          user: userMap,
-        );
-      }
-
-      return AuthApiResult(
-        success: false,
-        statusCode: res.statusCode,
-        message: (decoded?['error'] ?? 'Google Auth қатесі').toString(),
-      );
+      if (_checkBannedResponse(res)) return false;
+      return res.statusCode >= 200 && res.statusCode < 300;
     } catch (e) {
-      debugPrint('[ApiService] loginWithGoogle offline/error: $e');
-      return const AuthApiResult(success: true, offline: true);
+      debugPrint('[ApiService] updateUserProfile offline/error: $e');
+      return false;
     }
   }
 
@@ -1089,7 +1157,7 @@ class ApiService {
     return null;
   }
 
-  /// Артқы үйлесімділік (legacy callers) үшін `registerUser`.
+  /// Артқы үйлесімділік (legacy callers) үшін профиль жаңарту — жаңа аккаунт ашпайды.
   static Future<bool> registerUser({
     String? id,
     required String name,
@@ -1099,16 +1167,13 @@ class ApiService {
     String? language,
     DateTime? registeredAt,
   }) async {
-    final res = await registerWithEmail(
-      id: id,
+    return updateUserProfile(
       name: name,
       email: email,
-      favoriteGenres: favoriteGenres,
+      favoriteGenres: favoriteGenres.isNotEmpty ? favoriteGenres : null,
       avatarUrl: avatarUrl,
       language: language,
-      registeredAt: registeredAt,
     );
-    return res.success && !res.offline;
   }
 
   // ─────────────────────────────────────────────────────────────────────────

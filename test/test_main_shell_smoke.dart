@@ -12,9 +12,11 @@ import 'package:arigato/data/watch_history_state.dart';
 import 'package:arigato/services/auth_service.dart';
 import 'package:arigato/screens/anime_detail_screen.dart';
 import 'package:arigato/screens/genre_detail_screen.dart';
+import 'package:arigato/screens/login_screen.dart';
 import 'package:arigato/screens/main_shell.dart';
 import 'package:arigato/screens/notifications_screen.dart';
 import 'package:arigato/screens/onboarding_emotion_screen.dart';
+import 'package:arigato/screens/onboarding_register_screen.dart';
 import 'package:arigato/screens/welcome_screen.dart';
 import 'package:arigato/widgets/inline_anime_player.dart';
 import 'package:arigato/widgets/mascot_empty_state.dart';
@@ -1096,5 +1098,89 @@ void main() {
     await afterLogoutService.init();
     expect(afterLogoutService.isLoggedIn, isFalse);
     expect(afterLogoutService.currentUser.value, isNull);
+  });
+
+  testWidgets(
+      'Google & Apple buttons show unavailable SnackBar without creating accounts and login/register stay strictly separated',
+      (WidgetTester tester) async {
+    ApiService.disableNetworkSync = true;
+    addTearDown(() async {
+      await AuthService.instance.logout();
+      ApiService.disableNetworkSync = false;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    // 1. Direct API checks: Google always 503, register rejects empty/email-as-name
+    final googleRes = await ApiService.loginWithGoogle(
+      email: 'test@gmail.com',
+      name: 'Test User',
+    );
+    expect(googleRes.success, isFalse);
+    expect(googleRes.statusCode, equals(503));
+    expect(googleRes.message, equals('Бұл функция қазір жұмыс істемейді'));
+
+    final badNameRes = await ApiService.registerWithEmail(
+      name: 'bad@gmail.com',
+      email: 'bad@gmail.com',
+      password: 'secret123',
+    );
+    expect(badNameRes.success, isFalse);
+    expect(badNameRes.statusCode, equals(400));
+
+    // 2. LoginScreen (Desktop 1440x900): Google & Apple show SnackBar and never log in
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const LoginScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Google арқылы кіру'));
+    await tester.pump();
+    expect(find.text('Бұл функция қазір жұмыс істемейді'), findsOneWidget);
+    expect(AuthService.instance.isLoggedIn, isFalse);
+
+    await tester.tap(find.text('Apple арқылы кіру'));
+    await tester.pump();
+    expect(find.text('Бұл функция қазір жұмыс істемейді'), findsOneWidget);
+    expect(AuthService.instance.isLoggedIn, isFalse);
+
+    // Submitting Login without credentials shows invalid credentials msg and never logs in
+    await tester.tap(find.text('КІРУ'));
+    await tester.pump();
+    expect(
+      find.text('Мұндай аккаунт табылмады немесе құпиясөз қате'),
+      findsOneWidget,
+    );
+    expect(AuthService.instance.isLoggedIn, isFalse);
+
+    // 3. OnboardingRegisterScreen: Google & Apple show SnackBar and never log in
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('register_social_disabled_test'),
+        theme: AppTheme.darkTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const OnboardingRegisterScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Google арқылы кіру'));
+    await tester.pump();
+    expect(find.text('Бұл функция қазір жұмыс істемейді'), findsOneWidget);
+    expect(AuthService.instance.isLoggedIn, isFalse);
+
+    await tester.tap(find.text('Apple арқылы кіру'));
+    await tester.pump();
+    expect(find.text('Бұл функция қазір жұмыс істемейді'), findsOneWidget);
+    expect(AuthService.instance.isLoggedIn, isFalse);
   });
 }

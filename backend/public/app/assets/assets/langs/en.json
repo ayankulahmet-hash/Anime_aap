@@ -681,5 +681,9 @@
   "detail_select_episode_hint": "Select an episode to watch",
   "nav_home_short": "Home",
   "title_popular_anime": "Popular Anime",
-  "title_top_rated_short": "Top Rated"
+  "title_top_rated_short": "Top Rated",
+  "auth_invalid_credentials_msg": "Account not found or incorrect password",
+  "auth_email_already_registered": "This email is already registered",
+  "auth_name_required": "Please enter your name",
+  "feature_unavailable_now": "This feature is currently unavailable"
 }
