@@ -122,11 +122,21 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       if (!authRes.success) {
-        final String msg = (authRes.statusCode == 401 || authRes.statusCode == 404)
-            ? AppLocalizations.t('auth_invalid_credentials_msg')
-            : (authRes.message.isNotEmpty
-                ? authRes.message
-                : AppLocalizations.t('auth_invalid_credentials_msg'));
+        final String msg;
+        if (authRes.statusCode == 401 || authRes.statusCode == 404) {
+          msg = authRes.message.isNotEmpty
+              ? authRes.message
+              : AppLocalizations.t('auth_invalid_credentials_msg');
+        } else if (authRes.offline ||
+            authRes.statusCode == 502 ||
+            authRes.statusCode == 503 ||
+            authRes.statusCode == 504) {
+          msg = AppLocalizations.t('error_state_server_unreachable');
+        } else {
+          msg = authRes.message.isNotEmpty
+              ? authRes.message
+              : AppLocalizations.t('auth_invalid_credentials_msg');
+        }
         _showErrorSnackBar(msg);
         return;
       }

@@ -52,26 +52,70 @@ class AuthUser {
         'isLoggedIn': isLoggedIn,
       };
 
-  factory AuthUser.fromJson(Map<String, dynamic> json) {
+  static List<String> _parseGenres(dynamic raw) {
+    if (raw == null) return const <String>[];
+    if (raw is List) {
+      return raw
+          .map((e) => (e ?? '').toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return const <String>[];
+      if (trimmed.startsWith('[')) {
+        try {
+          final decoded = jsonDecode(trimmed);
+          if (decoded is List) {
+            return decoded
+                .map((e) => (e ?? '').toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toList();
+          }
+        } catch (_) {}
+      }
+      return trimmed
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+    return const <String>[];
+  }
+
+  static bool _parseBool(dynamic raw, {bool fallback = false}) {
+    if (raw == null) return fallback;
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    if (raw is String) {
+      final v = raw.trim().toLowerCase();
+      if (v == 'true' || v == '1' || v == 'yes') return true;
+      if (v == 'false' || v == '0' || v == 'no') return false;
+    }
+    return fallback;
+  }
+
+  factory AuthUser.fromJson(Map<String, dynamic> rawJson) {
+    final Map<String, dynamic> json = rawJson['user'] is Map
+        ? Map<String, dynamic>.from(rawJson['user'] as Map)
+        : rawJson;
+
     final String email = (json['email'] ?? '').toString().trim().toLowerCase();
     final String rawName =
         (json['name'] ?? json['username'] ?? '').toString().trim();
-    final String cleanName = rawName.isNotEmpty
+    final String cleanName = rawName.isNotEmpty && !rawName.contains('@')
         ? rawName
-        : (email.contains('@') ? email.split('@').first : email);
+        : (email.contains('@') ? email.split('@').first : rawName);
     final String avatar =
         (json['avatarUrl'] ?? json['avatar_url'] ?? '').toString().trim();
     final String lang =
         (json['language'] ?? localeNotifier.currentLanguage).toString().trim();
-    final dynamic rawGenres = json['favoriteGenres'] ?? json['favorite_genres'];
-    final List<String> genres = rawGenres is List
-        ? rawGenres
-            .map((e) => e.toString().trim())
-            .where((s) => s.isNotEmpty)
-            .toList()
-        : const <String>[];
-    final bool kodik =
-        json['kodikEnabled'] == true || json['kodik_enabled'] == true;
+    final List<String> genres =
+        _parseGenres(json['favoriteGenres'] ?? json['favorite_genres']);
+    final bool kodik = _parseBool(
+      json['kodikEnabled'] ?? json['kodik_enabled'],
+      fallback: false,
+    );
     final String role = (json['role'] ?? 'user').toString().trim();
 
     return AuthUser(
@@ -83,7 +127,7 @@ class AuthUser {
       favoriteGenres: List<String>.unmodifiable(genres),
       kodikEnabled: kodik,
       role: role.isNotEmpty ? role : 'user',
-      isLoggedIn: json['isLoggedIn'] != false,
+      isLoggedIn: _parseBool(json['isLoggedIn'], fallback: true),
     );
   }
 

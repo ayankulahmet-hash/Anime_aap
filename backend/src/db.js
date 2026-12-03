@@ -807,6 +807,133 @@ async function findUserByIdentifierSql({ id, email }) {
 }
 
 /**
+ * Direct single-row INSERT into PostgreSQL `users` table (no full-table rewrite, no db.json).
+ */
+async function insertUserDirect(userObj) {
+  if (!isPostgresConfigured()) {
+    const existing = findUserByIdentifier(memoryFallbackDb, { email: userObj.email });
+    if (existing) {
+      return existing.isBanned ? { banned: true } : { duplicate: true };
+    }
+    memoryFallbackDb.users.unshift(userObj);
+    return { user: userObj };
+  }
+
+  const activePool = getPool();
+  if (!activePool) {
+    throw new Error('PostgreSQL pool unavailable');
+  }
+
+  const id = String(userObj.id || '').trim();
+  const email = String(userObj.email || '').trim().toLowerCase();
+  const name = String(userObj.name || userObj.username || '').trim();
+  const res = await activePool.query(
+    `
+    INSERT INTO users (
+      id, name, email, password_hash, password_salt, auth_provider,
+      avatar_url, language, favorite_genres, kodik_enabled,
+      is_banned, role, created_at, last_login_at
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, FALSE, $11, $12, $13)
+    RETURNING *
+    `,
+    [
+      id,
+      name,
+      email,
+      userObj.passwordHash || null,
+      userObj.passwordSalt || null,
+      String(userObj.authProvider || 'email'),
+      String(userObj.avatarUrl || ''),
+      String(userObj.language || 'kk'),
+      JSON.stringify(Array.isArray(userObj.favoriteGenres) ? userObj.favoriteGenres : []),
+      userObj.kodikEnabled !== false,
+      String(userObj.role || 'user'),
+      toIsoDate(userObj.createdAt),
+      toIsoDate(userObj.lastLoginAt),
+    ],
+  );
+  dbConnected = true;
+  lastDbError = null;
+  return { user: mapRowToUser(res.rows[0]) };
+}
+
+/**
+ * Direct single-row UPDATE on PostgreSQL `users` table (never creates accounts, no db.json).
+ */
+async function updateUserProfileDirect({
+  id,
+  email,
+  name,
+  hasAvatar = false,
+  avatarUrl = '',
+  language = '',
+  favoriteGenres = null,
+  kodikEnabled = null,
+}) {
+  const cleanId = String(id || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (!isPostgresConfigured()) {
+    const existing = findUserByIdentifier(memoryFallbackDb, { id: cleanId, email: cleanEmail });
+    if (!existing) return { notFound: true };
+    if (existing.isBanned === true) return { banned: true };
+    const updated = {
+      ...existing,
+      ...(name && !name.includes('@') ? { name, username: name } : {}),
+      ...(hasAvatar ? { avatarUrl } : {}),
+      ...(['kk', 'ru', 'en'].includes(language) ? { language } : {}),
+      ...(Array.isArray(favoriteGenres) ? { favoriteGenres } : {}),
+      ...(typeof kodikEnabled === 'boolean' ? { kodikEnabled } : {}),
+    };
+    const idx = memoryFallbackDb.users.findIndex((u) => u.id === existing.id);
+    if (idx >= 0) memoryFallbackDb.users[idx] = updated;
+    return { user: updated };
+  }
+
+  const activePool = getPool();
+  if (!activePool) {
+    throw new Error('PostgreSQL pool unavailable');
+  }
+
+  const existing = await findUserByIdentifierSql({ id: cleanId, email: cleanEmail });
+  if (!existing) return { notFound: true };
+  if (existing.isBanned === true) return { banned: true };
+
+  const nextName = name && !name.includes('@') ? name : existing.name;
+  const nextAvatar = hasAvatar ? avatarUrl : existing.avatarUrl;
+  const nextLang = ['kk', 'ru', 'en'].includes(language) ? language : existing.language;
+  const nextGenres = Array.isArray(favoriteGenres) ? favoriteGenres : existing.favoriteGenres;
+  const nextKodik =
+    typeof kodikEnabled === 'boolean' ? kodikEnabled : Boolean(existing.kodikEnabled);
+
+  const res = await activePool.query(
+    `
+    UPDATE users
+    SET
+      name = $2,
+      avatar_url = $3,
+      language = $4,
+      favorite_genres = $5::jsonb,
+      kodik_enabled = $6
+    WHERE id = $1
+    RETURNING *
+    `,
+    [
+      existing.id,
+      nextName,
+      nextAvatar,
+      nextLang,
+      JSON.stringify(Array.isArray(nextGenres) ? nextGenres : []),
+      nextKodik,
+    ],
+  );
+  dbConnected = true;
+  lastDbError = null;
+  return { user: res.rows.length > 0 ? mapRowToUser(res.rows[0]) : existing };
+}
+
+/**
  * Atomic analytics update touching ONLY `app_kv` key='analytics' directly in PostgreSQL.
  * Never reads or writes `users`, `bookmarks`, `watch_history`, `notifications`, or `animes`.
  */
@@ -1117,6 +1244,8 @@ module.exports = {
   recordAnalyticsEvent,
   updateAnalyticsDirect,
   findUserByIdentifierSql,
+  insertUserDirect,
+  updateUserProfileDirect,
   closeDatabase,
   getDb,
   mutateDb,

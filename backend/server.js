@@ -18,6 +18,8 @@ const {
   checkDbHealth,
   recordAnalyticsEvent,
   findUserByIdentifierSql,
+  insertUserDirect,
+  updateUserProfileDirect,
   getDb,
   mutateDb,
   sanitizeUser,
@@ -221,50 +223,64 @@ app.get('/api/health', async (req, res) => {
 // 1. AUTHENTICATION, STRICT LOGIN / REGISTER SEPARATION & BAN SYSTEM
 // ---------------------------------------------------------------------------
 async function handleEmailRegister(req, res) {
-  const body = req.body || {};
-  const email = String(body.email || '').trim().toLowerCase();
-  const rawName = String(body.name || body.username || '').trim();
-  const password = String(body.password || '');
-  const avatarUrl = String(body.avatarUrl || body.photoUrl || '').trim();
-  const language = String(body.language || 'kk').trim().toLowerCase();
-  const favoriteGenres = Array.isArray(body.favoriteGenres)
-    ? body.favoriteGenres.map((g) => String(g).trim()).filter(Boolean)
-    : [];
+  try {
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase();
+    const rawName = String(body.name || body.username || '').trim();
+    const password = String(body.password || '');
+    const avatarUrl = String(body.avatarUrl || body.photoUrl || '').trim();
+    const language = String(body.language || 'kk').trim().toLowerCase();
+    const favoriteGenres = Array.isArray(body.favoriteGenres)
+      ? body.favoriteGenres.map((g) => String(g).trim()).filter(Boolean)
+      : [];
 
-  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    return res.status(400).json({
-      success: false,
-      code: 'INVALID_EMAIL',
-      error: 'Email өрісі дұрыс толтырылуы керек',
-    });
-  }
-
-  if (!rawName || rawName.toLowerCase() === email || rawName.includes('@')) {
-    return res.status(400).json({
-      success: false,
-      code: 'NAME_REQUIRED',
-      error: 'Аты-жөніңізді енгізіңіз',
-    });
-  }
-
-  if (password.length < 6) {
-    return res.status(400).json({
-      success: false,
-      code: 'PASSWORD_TOO_SHORT',
-      error: 'Құпиясөз кемінде 6 таңбадан тұруы керек',
-    });
-  }
-
-  const nowIso = new Date().toISOString();
-  const outcome = await mutateDb((db) => {
-    const existing = findUserByIdentifier(db, { email });
-    if (existing) {
-      if (existing.isBanned === true) {
-        return { status: 403, banned: true };
-      }
-      return { status: 409, duplicate: true };
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_EMAIL',
+        message: 'Email өрісі дұрыс толтырылуы керек',
+        error: 'Email өрісі дұрыс толтырылуы керек',
+      });
     }
 
+    if (!rawName || rawName.toLowerCase() === email || rawName.includes('@')) {
+      return res.status(400).json({
+        success: false,
+        code: 'NAME_REQUIRED',
+        message: 'Аты-жөніңізді енгізіңіз',
+        error: 'Аты-жөніңізді енгізіңіз',
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        code: 'PASSWORD_TOO_SHORT',
+        message: 'Құпиясөз кемінде 6 таңбадан тұруы керек',
+        error: 'Құпиясөз кемінде 6 таңбадан тұруы керек',
+      });
+    }
+
+    const existing = await findUserByIdentifierSql({ email });
+    if (existing) {
+      if (existing.isBanned === true) {
+        return res.status(403).json({
+          success: false,
+          code: 'USER_BANNED',
+          isBanned: true,
+          message: 'Сіздің аккаунтыңыз бұғатталған',
+          error: 'Сіздің аккаунтыңыз бұғатталған',
+        });
+      }
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_REGISTERED',
+        message: 'Бұл почта бұрын тіркелген',
+        error: 'Бұл почта бұрын тіркелген',
+      });
+    }
+
+    const nowIso = new Date().toISOString();
     const { salt, hash } = hashPassword(password);
     const newUser = {
       id:
@@ -276,7 +292,7 @@ async function handleEmailRegister(req, res) {
       avatarUrl,
       language: ['kk', 'ru', 'en'].includes(language) ? language : 'kk',
       favoriteGenres,
-      kodikEnabled: false,
+      kodikEnabled: true,
       isBanned: false,
       role: 'user',
       authProvider: 'email',
@@ -285,100 +301,137 @@ async function handleEmailRegister(req, res) {
       passwordSalt: salt,
       passwordHash: hash,
     };
-    db.users.unshift(newUser);
-    return { status: 201, user: newUser };
-  });
 
-  if (outcome.banned) {
-    return res.status(403).json({
+    const inserted = await insertUserDirect(newUser);
+    if (inserted.banned) {
+      return res.status(403).json({
+        success: false,
+        code: 'USER_BANNED',
+        isBanned: true,
+        message: 'Сіздің аккаунтыңыз бұғатталған',
+        error: 'Сіздің аккаунтыңыз бұғатталған',
+      });
+    }
+    if (inserted.duplicate) {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_REGISTERED',
+        message: 'Бұл почта бұрын тіркелген',
+        error: 'Бұл почта бұрын тіркелген',
+      });
+    }
+
+    const safeUser = sanitizeUser(inserted.user);
+    return res.status(201).json({
+      success: true,
+      user: safeUser,
+      data: safeUser,
+    });
+  } catch (err) {
+    if (err && err.code === '23505') {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_REGISTERED',
+        message: 'Бұл почта бұрын тіркелген',
+        error: 'Бұл почта бұрын тіркелген',
+      });
+    }
+    console.error('[Arigato Auth] POST /api/auth/register failed:', err);
+    return res.status(500).json({
       success: false,
-      code: 'USER_BANNED',
-      isBanned: true,
-      error: 'Сіздің аккаунтыңыз бұғатталған',
+      code: 'REGISTER_FAILED',
+      message: 'Тіркелу кезінде серверлік қате орын алды',
+      error: err?.message || 'Internal server error',
     });
   }
-
-  if (outcome.duplicate) {
-    return res.status(409).json({
-      success: false,
-      code: 'ALREADY_REGISTERED',
-      error: 'Бұл почта бұрын тіркелген',
-    });
-  }
-
-  return res.status(outcome.status).json({
-    success: true,
-    user: sanitizeUser(outcome.user),
-    data: sanitizeUser(outcome.user),
-  });
 }
 
 // Existing authenticated user profile metadata sync (avatar, language, favoriteGenres)
 // Never creates a new account!
 async function handleProfileUpdate(req, res) {
-  const body = req.body || {};
-  const identity = extractCallerIdentity(req);
-  const email = String(body.email || identity.email || '').trim().toLowerCase();
-  if (!email) {
-    return res.status(400).json({
+  try {
+    const body = req.body || {};
+    const identity = extractCallerIdentity(req);
+    const targetId = String(req.params?.id || body.id || identity.id || '').trim();
+    const email = String(body.email || identity.email || '').trim().toLowerCase();
+
+    if (!targetId && !email) {
+      return res.status(400).json({
+        success: false,
+        code: 'IDENTIFIER_REQUIRED',
+        message: 'Қолданушы ID немесе Email өрісі міндетті',
+        error: 'Қолданушы ID немесе Email өрісі міндетті',
+      });
+    }
+
+    const rawName = String(body.name || body.username || '').trim();
+    const hasAvatar = typeof body.avatarUrl === 'string' || typeof body.photoUrl === 'string';
+    const avatarUrl = String(body.avatarUrl ?? body.photoUrl ?? '').trim();
+    const language = String(body.language || '').trim().toLowerCase();
+    const rawGenres = body.favoriteGenres ?? body.favorite_genres;
+    const favoriteGenres = Array.isArray(rawGenres)
+      ? rawGenres.map((g) => String(g).trim()).filter(Boolean)
+      : null;
+    const kodikEnabled =
+      typeof body.kodikEnabled === 'boolean'
+        ? body.kodikEnabled
+        : typeof body.kodik_enabled === 'boolean'
+          ? body.kodik_enabled
+          : null;
+
+    const outcome = await updateUserProfileDirect({
+      id: targetId,
+      email,
+      name: rawName,
+      hasAvatar,
+      avatarUrl,
+      language,
+      favoriteGenres,
+      kodikEnabled,
+    });
+
+    if (outcome.notFound) {
+      return res.status(404).json({
+        success: false,
+        code: 'USER_NOT_FOUND',
+        message: 'Мұндай аккаунт табылмады',
+        error: 'Мұндай аккаунт табылмады',
+      });
+    }
+    if (outcome.banned) {
+      return res.status(403).json({
+        success: false,
+        code: 'USER_BANNED',
+        isBanned: true,
+        message: 'Сіздің аккаунтыңыз бұғатталған',
+        error: 'Сіздің аккаунтыңыз бұғатталған',
+      });
+    }
+
+    const safeUser = sanitizeUser(outcome.user);
+    return res.json({
+      success: true,
+      user: safeUser,
+      data: safeUser,
+    });
+  } catch (err) {
+    console.error('[Arigato Auth] Profile update failed:', err);
+    return res.status(500).json({
       success: false,
-      error: 'Email өрісі міндетті',
+      code: 'PROFILE_UPDATE_FAILED',
+      message: 'Профильді жаңарту кезінде қате орын алды',
+      error: err?.message || 'Internal server error',
     });
   }
-
-  const rawName = String(body.name || body.username || '').trim();
-  const hasAvatar = typeof body.avatarUrl === 'string' || typeof body.photoUrl === 'string';
-  const avatarUrl = String(body.avatarUrl ?? body.photoUrl ?? '').trim();
-  const language = String(body.language || '').trim().toLowerCase();
-  const favoriteGenres = Array.isArray(body.favoriteGenres)
-    ? body.favoriteGenres.map((g) => String(g).trim()).filter(Boolean)
-    : null;
-
-  const outcome = await mutateDb((db) => {
-    const existing = findUserByIdentifier(db, { id: body.id || identity.id, email });
-    if (!existing) return { notFound: true };
-    if (existing.isBanned === true) return { banned: true };
-
-    const updated = {
-      ...existing,
-      ...(rawName && !rawName.includes('@') ? { name: rawName, username: rawName } : {}),
-      ...(hasAvatar ? { avatarUrl } : {}),
-      ...(['kk', 'ru', 'en'].includes(language) ? { language } : {}),
-      ...(favoriteGenres && favoriteGenres.length > 0 ? { favoriteGenres } : {}),
-      ...(typeof body.kodikEnabled === 'boolean' ? { kodikEnabled: body.kodikEnabled } : {}),
-    };
-    const idx = db.users.findIndex((u) => u.id === existing.id);
-    if (idx >= 0) db.users[idx] = updated;
-    return { user: updated };
-  });
-
-  if (outcome.notFound) {
-    return res.status(404).json({
-      success: false,
-      code: 'USER_NOT_FOUND',
-      error: 'Мұндай аккаунт табылмады',
-    });
-  }
-  if (outcome.banned) {
-    return res.status(403).json({
-      success: false,
-      code: 'USER_BANNED',
-      isBanned: true,
-      error: 'Сіздің аккаунтыңыз бұғатталған',
-    });
-  }
-
-  return res.json({
-    success: true,
-    user: sanitizeUser(outcome.user),
-    data: sanitizeUser(outcome.user),
-  });
 }
 
 // POST /api/auth/register — strict new user registration ONLY
 app.post('/api/auth/register', handleEmailRegister);
-// PATCH /api/users/profile & legacy POST /api/users/register — existing profile updates ONLY
+// PUT/PATCH /api/users/:id/profile & /api/users/profile & legacy POST /api/users/register — existing profile updates ONLY
+app.put('/api/users/:id/profile', handleProfileUpdate);
+app.patch('/api/users/:id/profile', handleProfileUpdate);
 app.patch('/api/users/profile', handleProfileUpdate);
+app.put('/api/users/profile', handleProfileUpdate);
 app.post('/api/users/profile', handleProfileUpdate);
 app.post('/api/users/register', handleProfileUpdate);
 
@@ -392,6 +445,7 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(401).json({
       success: false,
       code: 'INVALID_CREDENTIALS',
+      message: 'Мұндай аккаунт табылмады немесе құпиясөз қате',
       error: 'Мұндай аккаунт табылмады немесе құпиясөз қате',
     });
   }
@@ -402,6 +456,7 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(404).json({
       success: false,
       code: 'INVALID_CREDENTIALS',
+      message: 'Мұндай аккаунт табылмады немесе құпиясөз қате',
       error: 'Мұндай аккаунт табылмады немесе құпиясөз қате',
     });
   }
@@ -411,6 +466,7 @@ app.post('/api/auth/login', async (req, res) => {
       success: false,
       code: 'USER_BANNED',
       isBanned: true,
+      message: 'Сіздің аккаунтыңыз бұғатталған',
       error: 'Сіздің аккаунтыңыз бұғатталған',
     });
   }
@@ -423,6 +479,7 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(401).json({
       success: false,
       code: 'INVALID_CREDENTIALS',
+      message: 'Мұндай аккаунт табылмады немесе құпиясөз қате',
       error: 'Мұндай аккаунт табылмады немесе құпиясөз қате',
     });
   }

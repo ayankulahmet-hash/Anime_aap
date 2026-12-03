@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/localization/app_localizations.dart';
+import '../core/localization/locale_provider.dart';
 import '../core/theme/app_colors.dart';
 import '../data/api_service.dart';
 import '../services/auth_service.dart';
@@ -39,6 +40,7 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
   bool _isPasswordObscured = true;
   bool _isConfirmPasswordObscured = true;
   bool _termsAgreed = true;
+  bool _isSubmitting = false;
   String? _errorText;
 
   @override
@@ -88,6 +90,7 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
   }
 
   Future<void> _submitRegistration() async {
+    if (_isSubmitting) return;
     if (!_termsAgreed) {
       _showValidationError(AppLocalizations.t('register_terms_required_toast'));
       return;
@@ -122,60 +125,68 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
 
     setState(() {
       _errorText = null;
+      _isSubmitting = true;
     });
 
-    final favoriteGenres = await ApiService.loadFavoriteGenres();
-    final AuthApiResult regRes = await ApiService.registerWithEmail(
-      name: rawName,
-      email: rawEmail,
-      password: password,
-      favoriteGenres: favoriteGenres,
-      avatarUrl: authService.avatarUrlNotifier.value,
-    );
-
-    if (!mounted) return;
-
-    if (regRes.isBanned) {
-      _showValidationError(
-        regRes.message.isNotEmpty
-            ? regRes.message
-            : AppLocalizations.t('auth_account_blocked'),
+    try {
+      final favoriteGenres = await ApiService.loadFavoriteGenres();
+      final AuthApiResult regRes = await ApiService.registerWithEmail(
+        name: rawName,
+        email: rawEmail,
+        password: password,
+        favoriteGenres: favoriteGenres,
+        avatarUrl: authService.avatarUrlNotifier.value,
+        language: localeNotifier.currentLanguage,
       );
-      return;
-    }
 
-    if (!regRes.success) {
-      final String msg = regRes.statusCode == 409
-          ? AppLocalizations.t('auth_email_already_registered')
-          : (regRes.message.isNotEmpty
+      if (!mounted) return;
+
+      if (regRes.isBanned) {
+        _showValidationError(
+          regRes.message.isNotEmpty
               ? regRes.message
-              : AppLocalizations.t('error_state_generic'));
-      _showValidationError(msg);
-      return;
-    }
+              : AppLocalizations.t('auth_account_blocked'),
+        );
+        return;
+      }
 
-    await authService.signInWithSession(
-      username: rawName,
-      email: rawEmail,
-      serverUser: regRes.user,
-    );
-    if (!mounted) return;
+      if (!regRes.success) {
+        final String msg = regRes.statusCode == 409
+            ? AppLocalizations.t('auth_email_already_registered')
+            : (regRes.message.isNotEmpty
+                ? regRes.message
+                : AppLocalizations.t('error_state_generic'));
+        _showValidationError(msg);
+        return;
+      }
 
-    final theme = Theme.of(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLocalizations.t('register_welcome_toast'),
-            style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
-          ),
-          backgroundColor: theme.cardColor,
-          behavior: SnackBarBehavior.floating,
-        ),
+      await authService.signInWithSession(
+        username: rawName,
+        email: rawEmail,
+        favoriteGenres: favoriteGenres,
+        language: localeNotifier.currentLanguage,
+        serverUser: regRes.user,
       );
+      if (!mounted) return;
 
-    _navigateToHome();
+      final theme = Theme.of(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.t('register_welcome_toast'),
+              style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
+            ),
+            backgroundColor: theme.cardColor,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+
+      _navigateToHome();
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   void _navigateToHome() {
@@ -197,7 +208,8 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
     );
   }
 
-  void _continueWideRegistrationToGenres() {
+  Future<void> _continueWideRegistrationToGenres() async {
+    if (_isSubmitting) return;
     final String rawName = _usernameController.text.trim();
     final String rawEmail = _emailController.text.trim().toLowerCase();
     if (rawName.isEmpty ||
@@ -217,16 +229,61 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
       return;
     }
 
-    setState(() => _errorText = null);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => OnboardingEmotionScreen(
-          pendingName: rawName,
-          pendingEmail: rawEmail,
-          pendingPassword: password,
+    setState(() {
+      _errorText = null;
+      _isSubmitting = true;
+    });
+
+    try {
+      final AuthApiResult regRes = await ApiService.registerWithEmail(
+        name: rawName,
+        email: rawEmail,
+        password: password,
+        avatarUrl: authService.avatarUrlNotifier.value,
+        language: localeNotifier.currentLanguage,
+      );
+      if (!mounted) return;
+
+      if (regRes.isBanned) {
+        _showValidationError(
+          regRes.message.isNotEmpty
+              ? regRes.message
+              : AppLocalizations.t('auth_account_blocked'),
+        );
+        return;
+      }
+
+      if (!regRes.success) {
+        final String msg = regRes.statusCode == 409
+            ? AppLocalizations.t('auth_email_already_registered')
+            : (regRes.message.isNotEmpty
+                ? regRes.message
+                : AppLocalizations.t('error_state_generic'));
+        _showValidationError(msg);
+        return;
+      }
+
+      // 1-қадамда аккаунт құрылып, сессия бірден сақталады (2-қадамда register қайта шақырылмайды!)
+      await authService.signInWithSession(
+        username: rawName,
+        email: rawEmail,
+        language: localeNotifier.currentLanguage,
+        serverUser: regRes.user,
+      );
+      if (!mounted) return;
+
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OnboardingEmotionScreen(
+            alreadyRegistered: true,
+            pendingName: rawName,
+            pendingEmail: rawEmail,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   Widget _buildWideSsoRegisterScaffold(BuildContext context) {
@@ -311,6 +368,7 @@ class _OnboardingRegisterScreenState extends State<OnboardingRegisterScreen> {
                           label: AppLocalizations.t(
                             'sso_register_continue_upper',
                           ),
+                          isLoading: _isSubmitting,
                           onTap: _continueWideRegistrationToGenres,
                         ),
                         const SizedBox(height: 26),

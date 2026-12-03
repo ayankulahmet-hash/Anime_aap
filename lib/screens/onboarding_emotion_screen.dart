@@ -16,10 +16,14 @@ import 'onboarding_register_screen.dart';
 class OnboardingEmotionScreen extends StatefulWidget {
   const OnboardingEmotionScreen({
     super.key,
+    this.alreadyRegistered = false,
     this.pendingName,
     this.pendingEmail,
     this.pendingPassword,
   });
+
+  /// 1-қадамда аккаунт тіркеліп, сессия сақталған ба (true болса `POST /api/auth/register` қайта шақырылмайды)
+  final bool alreadyRegistered;
 
   /// Үлкен экрандағы (`shortestSide >= 600`) тіркелу ағымынан келген деректер
   final String? pendingName;
@@ -106,6 +110,66 @@ class _OnboardingEmotionScreenState extends State<OnboardingEmotionScreen> {
     final selectedGenres =
         _selected.map((key) => AppLocalizations.t(key)).toList();
     await ApiService.saveFavoriteGenres(selectedGenres);
+
+    final AuthUser? activeUser = authService.currentUser.value;
+    final bool isAlreadySignedIn =
+        widget.alreadyRegistered ||
+        (activeUser != null && activeUser.isLoggedIn && activeUser.email.isNotEmpty);
+
+    // 2-қадамда аккаунт бұрын тіркелген болса, POST /api/auth/register ҚАЙТА ШАҚЫРЫЛМАЙДЫ!
+    // Тек PUT /api/users/:id/profile арқылы таңдалған жанрлар сақталып, бірден MainShell ашылады.
+    if (isAlreadySignedIn) {
+      setState(() => _isFinishingRegistration = true);
+      try {
+        final String resolvedEmail = (activeUser?.email ?? '').trim().isNotEmpty
+            ? activeUser!.email
+            : (widget.pendingEmail ?? '').trim().toLowerCase();
+        final String resolvedName = (activeUser?.username ?? '').trim().isNotEmpty
+            ? activeUser!.username
+            : (widget.pendingName ?? '').trim();
+        final String resolvedId = (activeUser?.id ?? '').trim();
+
+        if (resolvedEmail.isNotEmpty || resolvedId.isNotEmpty) {
+          await ApiService.updateUserProfile(
+            id: resolvedId.isNotEmpty ? resolvedId : null,
+            email: resolvedEmail,
+            favoriteGenres: selectedGenres,
+          );
+          await authService.signInWithSession(
+            id: resolvedId.isNotEmpty ? resolvedId : null,
+            username: resolvedName,
+            email: resolvedEmail,
+            avatarUrl: activeUser?.avatarUrl,
+            language: activeUser?.language,
+            favoriteGenres: selectedGenres,
+            kodikEnabled: activeUser?.kodikEnabled,
+            role: activeUser?.role,
+          );
+        }
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.t('register_welcome_toast'),
+                style: GoogleFonts.lato(color: Colors.white),
+              ),
+              backgroundColor: const Color(0xFF141418),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const MainShell()),
+          (route) => false,
+        );
+      } finally {
+        if (mounted) setState(() => _isFinishingRegistration = false);
+      }
+      return;
+    }
 
     final String pendingEmail = (widget.pendingEmail ?? '').trim();
     if (pendingEmail.isEmpty) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -10,11 +11,9 @@ import 'watch_history_state.dart';
 
 /// Arigato Play Node.js / Express.js REST API клиенті.
 /// Платформаға қарай базалық адресті автоматты анықтайды:
-/// - Web (`flutter run -d chrome` localhost != 3000): `http://localhost:3000/api`
-/// - Web (өндірістік / LAN браузер): `${Uri.base.origin}/api`
-/// - Android (Wi-Fi LAN): `http://192.168.8.6:3000/api`
-/// - Windows / iOS / macOS / Linux: `http://localhost:3000/api`
-/// Сервер өшірулі болса (offline), ешқандай қате лақтырмай қауіпсіз fallback жасайды.
+/// - `--dart-define=API_BASE_URL=...` берілсе — сол адрес қолданылады.
+/// - Web (`kIsWeb`, хост `localhost` емес): `${Uri.base.origin}/api`
+/// - Мобильді (Android/iOS) және әдепкі режим: `https://arigato-anime.onrender.com/api`
 /// Auth & Ban тексеру нәтижесі.
 class AuthApiResult {
   const AuthApiResult({
@@ -35,7 +34,10 @@ class AuthApiResult {
 }
 
 class ApiService {
-  static const Duration defaultTimeout = Duration(seconds: 3);
+  static const Duration defaultTimeout = Duration(seconds: 12);
+  static const Duration authTimeout = Duration(seconds: 15);
+  static const String _defaultProductionApiBaseUrl =
+      'https://arigato-anime.onrender.com/api';
 
   /// Қолданушы бұғатталған кезде (403 USER_BANNED) бүкіл қосымшаға хабарлайтын күй.
   static final ValueNotifier<String?> bannedMessageNotifier =
@@ -97,18 +99,31 @@ class ApiService {
       return envBase;
     }
     if (kIsWeb) {
-      final String host = Uri.base.host;
-      if (kDebugMode &&
-          (host == 'localhost' || host == '127.0.0.1') &&
-          Uri.base.port != 3000) {
-        return 'http://localhost:3000/api';
+      final String host = Uri.base.host.trim().toLowerCase();
+      if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
+        return '${Uri.base.origin}/api';
       }
-      return '${Uri.base.origin}/api';
+      return _defaultProductionApiBaseUrl;
     }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://192.168.8.6:3000/api';
+    return _defaultProductionApiBaseUrl;
+  }
+
+  static bool _isNetworkUnreachableError(Object error) {
+    if (error is TimeoutException || error is http.ClientException) {
+      return true;
     }
-    return 'http://localhost:3000/api';
+    final String typeName = error.runtimeType.toString().toLowerCase();
+    return typeName.contains('socketexception') ||
+        typeName.contains('handshakeexception') ||
+        typeName.contains('clientexception');
+  }
+
+  static String _extractServerMessage(Map<String, dynamic>? decoded) {
+    if (decoded == null) return '';
+    final String msg = (decoded['message'] ?? '').toString().trim();
+    if (msg.isNotEmpty) return msg;
+    final String err = (decoded['error'] ?? '').toString().trim();
+    return err;
   }
 
   static Map<String, String> get _jsonHeaders => {
@@ -156,6 +171,21 @@ class ApiService {
         return Map<String, dynamic>.from(mapped['data'] as Map);
       }
       return mapped;
+    }
+    return null;
+  }
+
+  /// Auth жауаптарынан (`{ success: true, user: {...} }` немесе `data`) user объектісін қауіпсіз оқиды.
+  static Map<String, dynamic>? _extractUserMap(Map<String, dynamic>? decoded) {
+    if (decoded == null) return null;
+    if (decoded['user'] is Map) {
+      return Map<String, dynamic>.from(decoded['user'] as Map);
+    }
+    if (decoded['data'] is Map) {
+      return Map<String, dynamic>.from(decoded['data'] as Map);
+    }
+    if (decoded['email'] != null || decoded['id'] != null) {
+      return Map<String, dynamic>.from(decoded);
     }
     return null;
   }
@@ -625,13 +655,24 @@ class ApiService {
               'registeredAt': timestamp,
             }),
           )
-          .timeout(defaultTimeout);
+          .timeout(authTimeout);
+
+      if (res.statusCode == 502 || res.statusCode == 503 || res.statusCode == 504) {
+        return AuthApiResult(
+          success: false,
+          offline: true,
+          statusCode: res.statusCode,
+          message: AppLocalizations.t('error_state_server_unreachable'),
+        );
+      }
 
       final decoded = _tryDecodeMap(res);
+      final String serverMsg = _extractServerMessage(decoded);
+
       if (res.statusCode == 403 || decoded?['isBanned'] == true) {
-        final msg = (decoded?['error'] ??
-                AppLocalizations.t('auth_account_blocked'))
-            .toString();
+        final msg = serverMsg.isNotEmpty
+            ? serverMsg
+            : AppLocalizations.t('auth_account_blocked');
         bannedMessageNotifier.value = msg;
         return AuthApiResult(
           success: false,
@@ -645,12 +686,14 @@ class ApiService {
         return AuthApiResult(
           success: false,
           statusCode: 409,
-          message: AppLocalizations.t('auth_email_already_registered'),
+          message: serverMsg.isNotEmpty
+              ? serverMsg
+              : AppLocalizations.t('auth_email_already_registered'),
         );
       }
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final userMap = _extractMap(decoded);
+        final userMap = _extractUserMap(decoded);
         return AuthApiResult(
           success: true,
           statusCode: res.statusCode,
@@ -661,19 +704,26 @@ class ApiService {
       final String code = (decoded?['code'] ?? '').toString();
       final String errMsg = code == 'NAME_REQUIRED'
           ? AppLocalizations.t('auth_name_required')
-          : (decoded?['error'] ?? AppLocalizations.t('error_state_generic'))
-              .toString();
+          : (serverMsg.isNotEmpty
+              ? serverMsg
+              : AppLocalizations.t('error_state_generic'));
       return AuthApiResult(
         success: false,
         statusCode: res.statusCode,
         message: errMsg,
       );
     } catch (e) {
-      debugPrint('[ApiService] registerWithEmail offline/error: $e');
+      debugPrint('[ApiService] registerWithEmail error: $e');
+      if (_isNetworkUnreachableError(e)) {
+        return AuthApiResult(
+          success: false,
+          offline: true,
+          message: AppLocalizations.t('error_state_server_unreachable'),
+        );
+      }
       return AuthApiResult(
         success: false,
-        offline: true,
-        message: AppLocalizations.t('error_state_server_unreachable'),
+        message: AppLocalizations.t('error_state_generic'),
       );
     }
   }
@@ -714,13 +764,24 @@ class ApiService {
               'password': rawPassword,
             }),
           )
-          .timeout(defaultTimeout);
+          .timeout(authTimeout);
+
+      if (res.statusCode == 502 || res.statusCode == 503 || res.statusCode == 504) {
+        return AuthApiResult(
+          success: false,
+          offline: true,
+          statusCode: res.statusCode,
+          message: AppLocalizations.t('error_state_server_unreachable'),
+        );
+      }
 
       final decoded = _tryDecodeMap(res);
+      final String serverMsg = _extractServerMessage(decoded);
+
       if (res.statusCode == 403 || decoded?['isBanned'] == true) {
-        final msg = (decoded?['error'] ??
-                AppLocalizations.t('auth_account_blocked'))
-            .toString();
+        final msg = serverMsg.isNotEmpty
+            ? serverMsg
+            : AppLocalizations.t('auth_account_blocked');
         bannedMessageNotifier.value = msg;
         return AuthApiResult(
           success: false,
@@ -731,7 +792,7 @@ class ApiService {
       }
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final userMap = _extractMap(decoded);
+        final userMap = _extractUserMap(decoded);
         return AuthApiResult(
           success: true,
           statusCode: res.statusCode,
@@ -743,23 +804,31 @@ class ApiService {
         return AuthApiResult(
           success: false,
           statusCode: res.statusCode,
-          message: AppLocalizations.t('auth_invalid_credentials_msg'),
+          message: serverMsg.isNotEmpty
+              ? serverMsg
+              : AppLocalizations.t('auth_invalid_credentials_msg'),
         );
       }
 
       return AuthApiResult(
         success: false,
         statusCode: res.statusCode,
-        message: (decoded?['error'] ??
-                AppLocalizations.t('auth_invalid_credentials_msg'))
-            .toString(),
+        message: serverMsg.isNotEmpty
+            ? serverMsg
+            : AppLocalizations.t('auth_invalid_credentials_msg'),
       );
     } catch (e) {
-      debugPrint('[ApiService] loginWithEmail offline/error: $e');
+      debugPrint('[ApiService] loginWithEmail error: $e');
+      if (_isNetworkUnreachableError(e)) {
+        return AuthApiResult(
+          success: false,
+          offline: true,
+          message: AppLocalizations.t('error_state_server_unreachable'),
+        );
+      }
       return AuthApiResult(
         success: false,
-        offline: true,
-        message: AppLocalizations.t('error_state_server_unreachable'),
+        message: AppLocalizations.t('auth_invalid_credentials_msg'),
       );
     }
   }
@@ -779,20 +848,27 @@ class ApiService {
     );
   }
 
-  /// `PATCH /api/users/profile` — Тек бұрыннан бар қолданушы профилін жаңарту
-  /// (аватар, тіл, сүйікті жанрлар). Ешқашан жаңа аккаунт ашпайды.
+  /// `PUT /api/users/:id/profile` (немесе `PATCH /api/users/profile`) —
+  /// Тек бұрыннан бар қолданушы профилін жаңарту (аватар, тіл, сүйікті жанрлар).
+  /// Ешқашан жаңа аккаунт ашпайды.
   static Future<bool> updateUserProfile({
+    String? id,
     String? name,
     required String email,
     List<String>? favoriteGenres,
     String? avatarUrl,
     String? language,
+    bool? kodikEnabled,
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
-    if (disableNetworkSync || normalizedEmail.isEmpty) return false;
+    final resolvedId = (id ?? _activeUserId).trim();
+    if (disableNetworkSync || (normalizedEmail.isEmpty && resolvedId.isEmpty)) {
+      return false;
+    }
     try {
       final payload = <String, dynamic>{
-        'email': normalizedEmail,
+        if (resolvedId.isNotEmpty) 'id': resolvedId,
+        if (normalizedEmail.isNotEmpty) 'email': normalizedEmail,
         if (name != null &&
             name.trim().isNotEmpty &&
             !name.trim().contains('@'))
@@ -800,21 +876,34 @@ class ApiService {
         if (avatarUrl != null) 'avatarUrl': avatarUrl.trim(),
         if (language != null && language.trim().isNotEmpty)
           'language': language.trim(),
-        if (favoriteGenres != null && favoriteGenres.isNotEmpty)
+        if (favoriteGenres != null)
           'favoriteGenres': favoriteGenres
               .map((g) => g.trim())
               .where((g) => g.isNotEmpty)
               .toSet()
               .toList(),
+        if (kodikEnabled != null) 'kodikEnabled': kodikEnabled,
       };
-      final uri = Uri.parse('$baseUrl/users/profile');
-      final res = await http
-          .patch(
-            uri,
-            headers: _jsonHeaders,
-            body: jsonEncode(payload),
-          )
-          .timeout(defaultTimeout);
+      final Uri uri = resolvedId.isNotEmpty
+          ? Uri.parse(
+              '$baseUrl/users/${Uri.encodeComponent(resolvedId)}/profile',
+            )
+          : Uri.parse('$baseUrl/users/profile');
+      final http.Response res = resolvedId.isNotEmpty
+          ? await http
+              .put(
+                uri,
+                headers: _jsonHeaders,
+                body: jsonEncode(payload),
+              )
+              .timeout(defaultTimeout)
+          : await http
+              .patch(
+                uri,
+                headers: _jsonHeaders,
+                body: jsonEncode(payload),
+              )
+              .timeout(defaultTimeout);
       if (_checkBannedResponse(res)) return false;
       return res.statusCode >= 200 && res.statusCode < 300;
     } catch (e) {
