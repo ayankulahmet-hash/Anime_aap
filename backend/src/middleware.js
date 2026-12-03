@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb, mutateDb, findUserByIdentifier } = require('./db');
+const { findUserByIdentifierSql, updateAnalyticsDirect } = require('./db');
 
 /**
  * Prevent browser/client stale HTTP caching on dynamic API endpoints
@@ -42,7 +42,7 @@ function extractCallerIdentity(req) {
  * Global Ban Enforcement Middleware.
  * If the caller resolves to a banned user, block every non-admin client API call with 403 Forbidden.
  */
-function enforceNotBanned(req, res, next) {
+async function enforceNotBanned(req, res, next) {
   const fullPath = String(req.originalUrl || req.path || '').split('?')[0];
   // Never block admin routes or health check
   if (
@@ -58,18 +58,21 @@ function enforceNotBanned(req, res, next) {
     return next();
   }
 
-  const db = getDb();
-  const user = findUserByIdentifier(db, identity);
-  if (user && user.isBanned === true) {
-    return res.status(403).json({
-      success: false,
-      code: 'USER_BANNED',
-      isBanned: true,
-      error: 'Сіздің аккаунтыңыз бұғатталған',
-    });
-  }
+  try {
+    const user = await findUserByIdentifierSql(identity);
+    if (user && user.isBanned === true) {
+      return res.status(403).json({
+        success: false,
+        code: 'USER_BANNED',
+        isBanned: true,
+        error: 'Сіздің аккаунтыңыз бұғатталған',
+      });
+    }
 
-  req.resolvedUser = user || null;
+    req.resolvedUser = user || null;
+  } catch (err) {
+    console.error('[Arigato Middleware] enforceNotBanned check failed:', err.message);
+  }
   return next();
 }
 
@@ -110,35 +113,35 @@ function trackTraffic(req, res, next) {
     pendingTrafficHits = 0;
     pendingActiveKeys.clear();
 
-    mutateDb((db) => {
-      db.analytics.dailyVisits[dayKey] =
-        Number(db.analytics.dailyVisits[dayKey] || 0) + hitsToFlush;
+    updateAnalyticsDirect((analytics) => {
+      analytics.dailyVisits[dayKey] =
+        Number(analytics.dailyVisits[dayKey] || 0) + hitsToFlush;
 
       for (const [dKey, set] of keysSnapshot.entries()) {
-        const existing = Array.isArray(db.analytics.dailyActiveUsers[dKey])
-          ? new Set(db.analytics.dailyActiveUsers[dKey])
+        const existing = Array.isArray(analytics.dailyActiveUsers[dKey])
+          ? new Set(analytics.dailyActiveUsers[dKey])
           : new Set();
         for (const k of set) existing.add(k);
-        db.analytics.dailyActiveUsers[dKey] = Array.from(existing).slice(0, 5000);
+        analytics.dailyActiveUsers[dKey] = Array.from(existing).slice(0, 5000);
       }
 
-      if (!db.analytics.monthlyTraffic[monthKey]) {
-        db.analytics.monthlyTraffic[monthKey] = { visits: 0, uniqueUsers: 0 };
+      if (!analytics.monthlyTraffic[monthKey]) {
+        analytics.monthlyTraffic[monthKey] = { visits: 0, uniqueUsers: 0 };
       }
-      db.analytics.monthlyTraffic[monthKey].visits += hitsToFlush;
+      analytics.monthlyTraffic[monthKey].visits += hitsToFlush;
 
       const monthPrefix = monthKey;
       const monthUsers = new Set();
-      for (const [dKey, list] of Object.entries(db.analytics.dailyActiveUsers)) {
+      for (const [dKey, list] of Object.entries(analytics.dailyActiveUsers)) {
         if (dKey.startsWith(monthPrefix) && Array.isArray(list)) {
           for (const u of list) monthUsers.add(u);
         }
       }
-      db.analytics.monthlyTraffic[monthKey].uniqueUsers = Math.max(
-        Number(db.analytics.monthlyTraffic[monthKey].uniqueUsers || 0),
+      analytics.monthlyTraffic[monthKey].uniqueUsers = Math.max(
+        Number(analytics.monthlyTraffic[monthKey].uniqueUsers || 0),
         monthUsers.size,
       );
-    }).catch(() => { });
+    }).catch(() => {});
   }
 
   next();

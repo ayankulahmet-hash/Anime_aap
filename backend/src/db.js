@@ -1,38 +1,65 @@
 'use strict';
 
-const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
-const DEFAULT_DB = {
-  meta: {
-    schemaVersion: 3,
-    engine: 'postgresql',
-    updatedAt: new Date().toISOString(),
-  },
-  users: [],
-  animes: [],
-  episodeDubs: [],
-  artworkCache: {},
-  bookmarks: [],
-  history: [],
-  notifications: [],
-  analytics: {
-    dailyVisits: {},
-    dailyActiveUsers: {},
-    monthlyTraffic: {},
-    voiceoverCounts: {},
-    languageCounts: { kk: 0, ru: 0, en: 0 },
-  },
-};
+function createEmptyDb() {
+  return {
+    meta: {
+      schemaVersion: 3,
+      engine: 'postgresql',
+      updatedAt: new Date().toISOString(),
+    },
+    users: [],
+    animes: [],
+    episodeDubs: [],
+    artworkCache: {},
+    bookmarks: [],
+    history: [],
+    notifications: [],
+    analytics: {
+      dailyVisits: {},
+      dailyActiveUsers: {},
+      monthlyTraffic: {},
+      voiceoverCounts: {},
+      languageCounts: { kk: 0, ru: 0, en: 0 },
+    },
+  };
+}
+
+function ensureAnalyticsShape(rawAnalytics) {
+  const analytics =
+    rawAnalytics && typeof rawAnalytics === 'object' ? rawAnalytics : {};
+  return {
+    dailyVisits:
+      analytics.dailyVisits && typeof analytics.dailyVisits === 'object'
+        ? analytics.dailyVisits
+        : {},
+    dailyActiveUsers:
+      analytics.dailyActiveUsers && typeof analytics.dailyActiveUsers === 'object'
+        ? analytics.dailyActiveUsers
+        : {},
+    monthlyTraffic:
+      analytics.monthlyTraffic && typeof analytics.monthlyTraffic === 'object'
+        ? analytics.monthlyTraffic
+        : {},
+    voiceoverCounts:
+      analytics.voiceoverCounts && typeof analytics.voiceoverCounts === 'object'
+        ? analytics.voiceoverCounts
+        : {},
+    languageCounts: {
+      kk: Number(analytics.languageCounts?.kk || 0),
+      ru: Number(analytics.languageCounts?.ru || 0),
+      en: Number(analytics.languageCounts?.en || 0),
+    },
+  };
+}
 
 function ensureShape(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const analytics =
-    src.analytics && typeof src.analytics === 'object' ? src.analytics : {};
   return {
     meta: {
       schemaVersion: 3,
@@ -51,34 +78,16 @@ function ensureShape(raw) {
     bookmarks: Array.isArray(src.bookmarks) ? src.bookmarks : [],
     history: Array.isArray(src.history) ? src.history : [],
     notifications: Array.isArray(src.notifications) ? src.notifications : [],
-    analytics: {
-      dailyVisits:
-        analytics.dailyVisits && typeof analytics.dailyVisits === 'object'
-          ? analytics.dailyVisits
-          : {},
-      dailyActiveUsers:
-        analytics.dailyActiveUsers && typeof analytics.dailyActiveUsers === 'object'
-          ? analytics.dailyActiveUsers
-          : {},
-      monthlyTraffic:
-        analytics.monthlyTraffic && typeof analytics.monthlyTraffic === 'object'
-          ? analytics.monthlyTraffic
-          : {},
-      voiceoverCounts:
-        analytics.voiceoverCounts && typeof analytics.voiceoverCounts === 'object'
-          ? analytics.voiceoverCounts
-          : {},
-      languageCounts: {
-        kk: Number(analytics.languageCounts?.kk || 0),
-        ru: Number(analytics.languageCounts?.ru || 0),
-        en: Number(analytics.languageCounts?.en || 0),
-      },
-    },
+    analytics: ensureAnalyticsShape(src.analytics),
   };
 }
 
 function getDatabaseUrl() {
   return String(process.env.DATABASE_URL || '').trim();
+}
+
+function isPostgresConfigured() {
+  return getDatabaseUrl().length > 0;
 }
 
 function isLocalDatabaseUrl(urlStr) {
@@ -93,23 +102,25 @@ function isLocalDatabaseUrl(urlStr) {
 }
 
 function parseDbHost(urlStr) {
-  if (!urlStr) return 'localhost:5432/arigato';
+  if (!urlStr) return 'not-configured';
   try {
     const parsed = new URL(urlStr);
     const host = parsed.hostname || 'localhost';
     const port = parsed.port || '5432';
-    const dbName = String(parsed.pathname || '/arigato').replace(/^\/+/, '') || 'arigato';
+    const dbName = String(parsed.pathname || '/postgres').replace(/^\/+/, '') || 'postgres';
     return `${host}:${port}/${dbName}`;
   } catch (_) {
-    return 'localhost:5432/arigato';
+    return 'postgresql';
   }
 }
 
 let pool = null;
 let dbConnected = false;
 let lastDbError = null;
-let cachedDb = null;
 let writeQueue = Promise.resolve();
+let analyticsQueue = Promise.resolve();
+// Used ONLY when DATABASE_URL is completely absent (never touches db.json)
+let memoryFallbackDb = createEmptyDb();
 
 function getPool() {
   if (pool) return pool;
@@ -122,7 +133,7 @@ function getPool() {
     ssl: isLocal ? false : { rejectUnauthorized: false },
     max: 15,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: 8000,
   });
 
   pool.on('error', (err) => {
@@ -182,18 +193,6 @@ async function checkDbHealth() {
   }
 }
 
-function readLegacyJsonIfExists() {
-  if (!fs.existsSync(DB_FILE)) return null;
-  try {
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
-    if (!raw.trim()) return null;
-    return ensureShape(JSON.parse(raw));
-  } catch (err) {
-    console.error('[Arigato DB] Failed to parse legacy db.json:', err.message);
-    return null;
-  }
-}
-
 function toIsoDate(val) {
   if (!val) return new Date().toISOString();
   const d = new Date(val);
@@ -228,6 +227,8 @@ async function createTablesAndIndexes(client) {
       favorite_genres JSONB DEFAULT '[]'::jsonb,
       kodik_enabled BOOLEAN DEFAULT FALSE,
       is_banned BOOLEAN DEFAULT FALSE,
+      banned_at TIMESTAMPTZ,
+      ban_reason TEXT,
       role TEXT DEFAULT 'user',
       created_at TIMESTAMPTZ DEFAULT NOW(),
       last_login_at TIMESTAMPTZ DEFAULT NOW()
@@ -236,6 +237,8 @@ async function createTablesAndIndexes(client) {
 
   await client.query(`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS password_salt TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMPTZ;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT;
   `);
 
   await client.query(`
@@ -374,6 +377,8 @@ function mapRowToUser(row) {
     favoriteGenres: genres,
     kodikEnabled: Boolean(row.kodik_enabled),
     isBanned: Boolean(row.is_banned),
+    bannedAt: row.banned_at ? new Date(row.banned_at).toISOString() : null,
+    banReason: row.ban_reason || null,
     role: String(row.role || 'user'),
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
     lastLoginAt: row.last_login_at
@@ -463,55 +468,63 @@ function mapRowToNotification(row) {
   };
 }
 
-async function upsertSnapshotInTransaction(client, db, { replaceAll = false } = {}) {
+/**
+ * Persists ONLY the sections that actually changed during a mutation,
+ * so concurrent Supabase Table Editor edits on unrelated tables are never overwritten.
+ */
+async function syncChangedSectionsInTransaction(client, db, changed) {
   // 1. Users
-  const userIds = [];
-  for (const u of db.users || []) {
-    const id = String(u.id || '').trim();
-    const email = String(u.email || '').trim().toLowerCase();
-    if (!id || !email) continue;
-    userIds.push(id);
-    await client.query(
-      `
-      INSERT INTO users (
-        id, name, email, password_hash, password_salt, auth_provider,
-        avatar_url, language, favorite_genres, kodik_enabled,
-        is_banned, role, created_at, last_login_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14)
-      ON CONFLICT (id) DO UPDATE SET
-        name = EXCLUDED.name,
-        email = EXCLUDED.email,
-        password_hash = EXCLUDED.password_hash,
-        password_salt = EXCLUDED.password_salt,
-        auth_provider = EXCLUDED.auth_provider,
-        avatar_url = EXCLUDED.avatar_url,
-        language = EXCLUDED.language,
-        favorite_genres = EXCLUDED.favorite_genres,
-        kodik_enabled = EXCLUDED.kodik_enabled,
-        is_banned = EXCLUDED.is_banned,
-        role = EXCLUDED.role,
-        last_login_at = EXCLUDED.last_login_at
-      `,
-      [
-        id,
-        String(u.name || u.username || email.split('@')[0] || 'User').trim(),
-        email,
-        u.passwordHash || null,
-        u.passwordSalt || null,
-        String(u.authProvider || 'email'),
-        String(u.avatarUrl || ''),
-        String(u.language || 'kk'),
-        JSON.stringify(Array.isArray(u.favoriteGenres) ? u.favoriteGenres : []),
-        Boolean(u.kodikEnabled),
-        Boolean(u.isBanned),
-        String(u.role || 'user'),
-        toIsoDate(u.createdAt),
-        toIsoDate(u.lastLoginAt),
-      ],
-    );
-  }
-  if (replaceAll) {
+  if (changed.users) {
+    const userIds = [];
+    for (const u of db.users || []) {
+      const id = String(u.id || '').trim();
+      const email = String(u.email || '').trim().toLowerCase();
+      if (!id || !email) continue;
+      userIds.push(id);
+      await client.query(
+        `
+        INSERT INTO users (
+          id, name, email, password_hash, password_salt, auth_provider,
+          avatar_url, language, favorite_genres, kodik_enabled,
+          is_banned, banned_at, ban_reason, role, created_at, last_login_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          email = EXCLUDED.email,
+          password_hash = EXCLUDED.password_hash,
+          password_salt = EXCLUDED.password_salt,
+          auth_provider = EXCLUDED.auth_provider,
+          avatar_url = EXCLUDED.avatar_url,
+          language = EXCLUDED.language,
+          favorite_genres = EXCLUDED.favorite_genres,
+          kodik_enabled = EXCLUDED.kodik_enabled,
+          is_banned = EXCLUDED.is_banned,
+          banned_at = EXCLUDED.banned_at,
+          ban_reason = EXCLUDED.ban_reason,
+          role = EXCLUDED.role,
+          last_login_at = EXCLUDED.last_login_at
+        `,
+        [
+          id,
+          String(u.name || u.username || '').trim() || 'User',
+          email,
+          u.passwordHash || null,
+          u.passwordSalt || null,
+          String(u.authProvider || 'email'),
+          String(u.avatarUrl || ''),
+          String(u.language || 'kk'),
+          JSON.stringify(Array.isArray(u.favoriteGenres) ? u.favoriteGenres : []),
+          Boolean(u.kodikEnabled),
+          Boolean(u.isBanned),
+          u.bannedAt ? toIsoDate(u.bannedAt) : null,
+          u.banReason ? String(u.banReason) : null,
+          String(u.role || 'user'),
+          toIsoDate(u.createdAt),
+          toIsoDate(u.lastLoginAt),
+        ],
+      );
+    }
     if (userIds.length > 0) {
       await client.query('DELETE FROM users WHERE NOT (id = ANY($1::text[]))', [userIds]);
     } else {
@@ -520,55 +533,55 @@ async function upsertSnapshotInTransaction(client, db, { replaceAll = false } = 
   }
 
   // 2. Animes
-  const animeIds = [];
-  for (const a of db.animes || []) {
-    const id = String(a.id || '').trim();
-    if (!id) continue;
-    animeIds.push(id);
-    const alId = Number(a.anilistId || a.id || 0);
-    await client.query(
-      `
-      INSERT INTO animes (
-        id, anilist_id, title, title_kk, title_ru,
-        description, description_kk, description_ru,
-        genres, poster_url, backdrop_url, rating, episodes_count, extra_json, created_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $15)
-      ON CONFLICT (id) DO UPDATE SET
-        anilist_id = EXCLUDED.anilist_id,
-        title = EXCLUDED.title,
-        title_kk = EXCLUDED.title_kk,
-        title_ru = EXCLUDED.title_ru,
-        description = EXCLUDED.description,
-        description_kk = EXCLUDED.description_kk,
-        description_ru = EXCLUDED.description_ru,
-        genres = EXCLUDED.genres,
-        poster_url = EXCLUDED.poster_url,
-        backdrop_url = EXCLUDED.backdrop_url,
-        rating = EXCLUDED.rating,
-        episodes_count = EXCLUDED.episodes_count,
-        extra_json = EXCLUDED.extra_json
-      `,
-      [
-        id,
-        Number.isInteger(alId) && alId > 0 ? alId : null,
-        String(a.title || a.englishTitle || a.romajiTitle || `Anime #${id}`),
-        a.titleKk || null,
-        a.titleRu || null,
-        String(a.description || a.synopsis || ''),
-        a.descriptionKk || null,
-        a.descriptionRu || null,
-        JSON.stringify(Array.isArray(a.genres) ? a.genres : []),
-        String(a.posterUrl || ''),
-        String(a.backdropUrl || a.coverUrl || a.posterUrl || ''),
-        toSafeRating(a.rating, 8.0),
-        Math.max(1, toSafeInt(a.computedEpisodes || a.episodes, 12)),
-        JSON.stringify(a),
-        toIsoDate(a.createdAt),
-      ],
-    );
-  }
-  if (replaceAll) {
+  if (changed.animes) {
+    const animeIds = [];
+    for (const a of db.animes || []) {
+      const id = String(a.id || '').trim();
+      if (!id) continue;
+      animeIds.push(id);
+      const alId = Number(a.anilistId || a.id || 0);
+      await client.query(
+        `
+        INSERT INTO animes (
+          id, anilist_id, title, title_kk, title_ru,
+          description, description_kk, description_ru,
+          genres, poster_url, backdrop_url, rating, episodes_count, extra_json, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14::jsonb, $15)
+        ON CONFLICT (id) DO UPDATE SET
+          anilist_id = EXCLUDED.anilist_id,
+          title = EXCLUDED.title,
+          title_kk = EXCLUDED.title_kk,
+          title_ru = EXCLUDED.title_ru,
+          description = EXCLUDED.description,
+          description_kk = EXCLUDED.description_kk,
+          description_ru = EXCLUDED.description_ru,
+          genres = EXCLUDED.genres,
+          poster_url = EXCLUDED.poster_url,
+          backdrop_url = EXCLUDED.backdrop_url,
+          rating = EXCLUDED.rating,
+          episodes_count = EXCLUDED.episodes_count,
+          extra_json = EXCLUDED.extra_json
+        `,
+        [
+          id,
+          Number.isInteger(alId) && alId > 0 ? alId : null,
+          String(a.title || a.englishTitle || a.romajiTitle || `Anime #${id}`),
+          a.titleKk || null,
+          a.titleRu || null,
+          String(a.description || a.synopsis || ''),
+          a.descriptionKk || null,
+          a.descriptionRu || null,
+          JSON.stringify(Array.isArray(a.genres) ? a.genres : []),
+          String(a.posterUrl || ''),
+          String(a.backdropUrl || a.coverUrl || a.posterUrl || ''),
+          toSafeRating(a.rating, 8.0),
+          Math.max(1, toSafeInt(a.computedEpisodes || a.episodes, 12)),
+          JSON.stringify(a),
+          toIsoDate(a.createdAt),
+        ],
+      );
+    }
     if (animeIds.length > 0) {
       await client.query('DELETE FROM animes WHERE NOT (id = ANY($1::text[]))', [animeIds]);
     } else {
@@ -577,36 +590,36 @@ async function upsertSnapshotInTransaction(client, db, { replaceAll = false } = 
   }
 
   // 3. Bookmarks
-  const bookmarkPairs = [];
-  for (const b of db.bookmarks || []) {
-    const animeId = String(b.animeId || b.id || '').trim();
-    if (!animeId) continue;
-    const userEmail = String(b.userEmail || 'guest').trim().toLowerCase() || 'guest';
-    bookmarkPairs.push(`${userEmail}::${animeId}`);
-    await client.query(
-      `
-      INSERT INTO bookmarks (
-        user_email, anime_id, title, poster_url, status, anime_json, created_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-      ON CONFLICT (user_email, anime_id) DO UPDATE SET
-        title = EXCLUDED.title,
-        poster_url = EXCLUDED.poster_url,
-        status = EXCLUDED.status,
-        anime_json = EXCLUDED.anime_json
-      `,
-      [
-        userEmail,
-        animeId,
-        String(b.title || ''),
-        String(b.posterUrl || ''),
-        String(b.status || 'saved'),
-        JSON.stringify(b),
-        toIsoDate(b.savedAt || b.createdAt),
-      ],
-    );
-  }
-  if (replaceAll) {
+  if (changed.bookmarks) {
+    const bookmarkPairs = [];
+    for (const b of db.bookmarks || []) {
+      const animeId = String(b.animeId || b.id || '').trim();
+      if (!animeId) continue;
+      const userEmail = String(b.userEmail || 'guest').trim().toLowerCase() || 'guest';
+      bookmarkPairs.push(`${userEmail}::${animeId}`);
+      await client.query(
+        `
+        INSERT INTO bookmarks (
+          user_email, anime_id, title, poster_url, status, anime_json, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+        ON CONFLICT (user_email, anime_id) DO UPDATE SET
+          title = EXCLUDED.title,
+          poster_url = EXCLUDED.poster_url,
+          status = EXCLUDED.status,
+          anime_json = EXCLUDED.anime_json
+        `,
+        [
+          userEmail,
+          animeId,
+          String(b.title || ''),
+          String(b.posterUrl || ''),
+          String(b.status || 'saved'),
+          JSON.stringify(b),
+          toIsoDate(b.savedAt || b.createdAt),
+        ],
+      );
+    }
     if (bookmarkPairs.length > 0) {
       await client.query(
         `DELETE FROM bookmarks WHERE NOT ((user_email || '::' || anime_id) = ANY($1::text[]))`,
@@ -618,49 +631,49 @@ async function upsertSnapshotInTransaction(client, db, { replaceAll = false } = 
   }
 
   // 4. Watch History
-  const historyPairs = [];
-  for (const h of db.history || []) {
-    const animeId = String(h.animeId || '').trim();
-    if (!animeId) continue;
-    const userEmail = String(h.userEmail || 'guest').trim().toLowerCase() || 'guest';
-    historyPairs.push(`${userEmail}::${animeId}`);
-    await client.query(
-      `
-      INSERT INTO watch_history (
-        user_email, anime_id, title, poster_url, episode,
-        position_seconds, duration_seconds, voiceover, language,
-        watched_episodes, anime_json, updated_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12)
-      ON CONFLICT (user_email, anime_id) DO UPDATE SET
-        title = EXCLUDED.title,
-        poster_url = EXCLUDED.poster_url,
-        episode = EXCLUDED.episode,
-        position_seconds = EXCLUDED.position_seconds,
-        duration_seconds = EXCLUDED.duration_seconds,
-        voiceover = EXCLUDED.voiceover,
-        language = EXCLUDED.language,
-        watched_episodes = EXCLUDED.watched_episodes,
-        anime_json = EXCLUDED.anime_json,
-        updated_at = EXCLUDED.updated_at
-      `,
-      [
-        userEmail,
-        animeId,
-        String(h.title || ''),
-        String(h.posterUrl || ''),
-        Math.max(1, toSafeInt(h.episodeNumber || h.episode, 1)),
-        Math.max(0, toSafeInt(h.positionSeconds, 0)),
-        Math.max(0, toSafeInt(h.durationSeconds, 1440)),
-        String(h.voiceover || h.selectedVoiceover || 'AniLibria'),
-        String(h.selectedLanguage || h.language || 'kk'),
-        JSON.stringify(Array.isArray(h.watchedEpisodes) ? h.watchedEpisodes : []),
-        JSON.stringify(h),
-        toIsoDate(h.updatedAt),
-      ],
-    );
-  }
-  if (replaceAll) {
+  if (changed.history) {
+    const historyPairs = [];
+    for (const h of db.history || []) {
+      const animeId = String(h.animeId || '').trim();
+      if (!animeId) continue;
+      const userEmail = String(h.userEmail || 'guest').trim().toLowerCase() || 'guest';
+      historyPairs.push(`${userEmail}::${animeId}`);
+      await client.query(
+        `
+        INSERT INTO watch_history (
+          user_email, anime_id, title, poster_url, episode,
+          position_seconds, duration_seconds, voiceover, language,
+          watched_episodes, anime_json, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12)
+        ON CONFLICT (user_email, anime_id) DO UPDATE SET
+          title = EXCLUDED.title,
+          poster_url = EXCLUDED.poster_url,
+          episode = EXCLUDED.episode,
+          position_seconds = EXCLUDED.position_seconds,
+          duration_seconds = EXCLUDED.duration_seconds,
+          voiceover = EXCLUDED.voiceover,
+          language = EXCLUDED.language,
+          watched_episodes = EXCLUDED.watched_episodes,
+          anime_json = EXCLUDED.anime_json,
+          updated_at = EXCLUDED.updated_at
+        `,
+        [
+          userEmail,
+          animeId,
+          String(h.title || ''),
+          String(h.posterUrl || ''),
+          Math.max(1, toSafeInt(h.episodeNumber || h.episode, 1)),
+          Math.max(0, toSafeInt(h.positionSeconds, 0)),
+          Math.max(0, toSafeInt(h.durationSeconds, 1440)),
+          String(h.voiceover || h.selectedVoiceover || 'AniLibria'),
+          String(h.selectedLanguage || h.language || 'kk'),
+          JSON.stringify(Array.isArray(h.watchedEpisodes) ? h.watchedEpisodes : []),
+          JSON.stringify(h),
+          toIsoDate(h.updatedAt),
+        ],
+      );
+    }
     if (historyPairs.length > 0) {
       await client.query(
         `DELETE FROM watch_history WHERE NOT ((user_email || '::' || anime_id) = ANY($1::text[]))`,
@@ -672,42 +685,42 @@ async function upsertSnapshotInTransaction(client, db, { replaceAll = false } = 
   }
 
   // 5. Notifications
-  if (replaceAll) {
+  if (changed.notifications) {
     await client.query('DELETE FROM notifications');
-  }
-  for (const n of db.notifications || []) {
-    const titleKk = String(n.titleKk || n.title || '').trim();
-    if (!titleKk) continue;
-    await client.query(
-      `
-      INSERT INTO notifications (
-        ext_id, title_kk, title_ru, title_en,
-        body_kk, body_ru, body_en, tag, poster_url, anime_id, created_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-      `,
-      [
-        String(n.id || `notif_${Date.now()}`),
-        titleKk,
-        n.titleRu || n.title || null,
-        n.titleEn || n.title || null,
-        n.bodyKk || n.message || null,
-        n.bodyRu || n.message || null,
-        n.bodyEn || n.message || null,
-        n.tag || 'Жаңалық',
-        n.posterUrl || null,
-        n.animeId ? String(n.animeId) : null,
-        toIsoDate(n.createdAt),
-      ],
-    );
+    for (const n of db.notifications || []) {
+      const titleKk = String(n.titleKk || n.title || '').trim();
+      if (!titleKk) continue;
+      await client.query(
+        `
+        INSERT INTO notifications (
+          ext_id, title_kk, title_ru, title_en,
+          body_kk, body_ru, body_en, tag, poster_url, anime_id, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `,
+        [
+          String(n.id || `notif_${Date.now()}`),
+          titleKk,
+          n.titleRu || n.title || null,
+          n.titleEn || n.title || null,
+          n.bodyKk || n.message || null,
+          n.bodyRu || n.message || null,
+          n.bodyEn || n.message || null,
+          n.tag || 'Жаңалық',
+          n.posterUrl || null,
+          n.animeId ? String(n.animeId) : null,
+          toIsoDate(n.createdAt),
+        ],
+      );
+    }
   }
 
-  // 6. Auxiliary KV store (artworkCache, episodeDubs, aggregate analytics)
-  const kvEntries = [
-    ['artworkCache', db.artworkCache || {}],
-    ['episodeDubs', db.episodeDubs || []],
-    ['analytics', db.analytics || DEFAULT_DB.analytics],
-  ];
+  // 6. Auxiliary KV store (only changed keys)
+  const kvEntries = [];
+  if (changed.artworkCache) kvEntries.push(['artworkCache', db.artworkCache || {}]);
+  if (changed.episodeDubs) kvEntries.push(['episodeDubs', db.episodeDubs || []]);
+  if (changed.analytics) kvEntries.push(['analytics', ensureAnalyticsShape(db.analytics)]);
+
   for (const [k, v] of kvEntries) {
     await client.query(
       `
@@ -722,15 +735,18 @@ async function upsertSnapshotInTransaction(client, db, { replaceAll = false } = 
   }
 }
 
-async function loadAllFromPostgres(activePool) {
+/**
+ * Always reads fresh live rows directly from PostgreSQL tables (ZERO stale cache).
+ */
+async function loadAllFromPostgres(queryable) {
   const [usersRes, animesRes, bookmarksRes, historyRes, notifsRes, kvRes] =
     await Promise.all([
-      activePool.query('SELECT * FROM users ORDER BY created_at DESC'),
-      activePool.query('SELECT * FROM animes ORDER BY created_at DESC'),
-      activePool.query('SELECT * FROM bookmarks ORDER BY created_at DESC'),
-      activePool.query('SELECT * FROM watch_history ORDER BY updated_at DESC'),
-      activePool.query('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 200'),
-      activePool.query('SELECT key, value FROM app_kv'),
+      queryable.query('SELECT * FROM users ORDER BY created_at DESC'),
+      queryable.query('SELECT * FROM animes ORDER BY created_at DESC'),
+      queryable.query('SELECT * FROM bookmarks ORDER BY created_at DESC'),
+      queryable.query('SELECT * FROM watch_history ORDER BY updated_at DESC'),
+      queryable.query('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 200'),
+      queryable.query('SELECT key, value FROM app_kv'),
     ]);
 
   const kvMap = {};
@@ -751,24 +767,90 @@ async function loadAllFromPostgres(activePool) {
     notifications: notifsRes.rows.map(mapRowToNotification),
     artworkCache: kvMap.artworkCache || {},
     episodeDubs: kvMap.episodeDubs || [],
-    analytics: kvMap.analytics || DEFAULT_DB.analytics,
+    analytics: ensureAnalyticsShape(kvMap.analytics),
   });
 }
 
-async function syncSnapshotToPostgres(db) {
-  const activePool = getPool();
-  if (!activePool || !dbConnected) return;
-  const client = await activePool.connect();
-  try {
-    await client.query('BEGIN');
-    await upsertSnapshotInTransaction(client, db, { replaceAll: true });
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    console.error('[Arigato PostgreSQL] Transaction sync failed:', err.message);
-  } finally {
-    client.release();
+/**
+ * Direct single-row live SQL lookup in `users` table (ZERO in-memory cache).
+ */
+async function findUserByIdentifierSql({ id, email }) {
+  const cleanId = String(id || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanId && !cleanEmail) return null;
+
+  if (!isPostgresConfigured()) {
+    return findUserByIdentifier(memoryFallbackDb, { id: cleanId, email: cleanEmail });
   }
+
+  const activePool = getPool();
+  if (!activePool) return null;
+  try {
+    const res = await activePool.query(
+      `
+      SELECT * FROM users
+      WHERE ($1 <> '' AND LOWER(email) = $1)
+         OR ($2 <> '' AND id = $2)
+      LIMIT 1
+      `,
+      [cleanEmail, cleanId],
+    );
+    dbConnected = true;
+    lastDbError = null;
+    return res.rows.length > 0 ? mapRowToUser(res.rows[0]) : null;
+  } catch (err) {
+    dbConnected = false;
+    lastDbError = err.message;
+    console.error('[Arigato PostgreSQL] findUserByIdentifierSql failed:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Atomic analytics update touching ONLY `app_kv` key='analytics' directly in PostgreSQL.
+ * Never reads or writes `users`, `bookmarks`, `watch_history`, `notifications`, or `animes`.
+ */
+function updateAnalyticsDirect(updater) {
+  const job = analyticsQueue.then(async () => {
+    if (!isPostgresConfigured()) {
+      const res = await updater(memoryFallbackDb.analytics);
+      return res;
+    }
+    const activePool = getPool();
+    if (!activePool) return null;
+
+    const client = await activePool.connect();
+    try {
+      await client.query('BEGIN');
+      const existing = await client.query(
+        `SELECT value FROM app_kv WHERE key = 'analytics' FOR UPDATE`,
+      );
+      const analytics = ensureAnalyticsShape(existing.rows[0]?.value);
+      const result = await updater(analytics);
+      await client.query(
+        `
+        INSERT INTO app_kv (key, value, updated_at)
+        VALUES ('analytics', $1::jsonb, NOW())
+        ON CONFLICT (key) DO UPDATE SET
+          value = EXCLUDED.value,
+          updated_at = NOW()
+        `,
+        [JSON.stringify(analytics)],
+      );
+      await client.query('COMMIT');
+      dbConnected = true;
+      lastDbError = null;
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[Arigato PostgreSQL] updateAnalyticsDirect failed:', err.message);
+      return null;
+    } finally {
+      client.release();
+    }
+  });
+  analyticsQueue = job.catch(() => {});
+  return job;
 }
 
 /**
@@ -783,7 +865,7 @@ async function recordAnalyticsEvent({
   language = null,
 }) {
   const activePool = getPool();
-  if (!activePool || !dbConnected) return false;
+  if (!activePool || !isPostgresConfigured()) return false;
   const cleanType = String(eventType || '').trim();
   if (!cleanType) return false;
   try {
@@ -811,8 +893,7 @@ async function recordAnalyticsEvent({
 }
 
 /**
- * Initializes PostgreSQL schema, performs one-time migration from db.json when users table is empty,
- * and hydrates the in-memory read cache from PostgreSQL.
+ * Initializes PostgreSQL schema strictly with ZERO seeding from backend/data/db.json.
  */
 async function initDatabase() {
   const dbUrl = getDatabaseUrl();
@@ -821,8 +902,8 @@ async function initDatabase() {
 
   if (!activePool) {
     dbConnected = false;
-    console.warn('[Arigato PostgreSQL] DATABASE_URL is not set. Running with empty in-memory state.');
-    cachedDb = ensureShape(readLegacyJsonIfExists() || DEFAULT_DB);
+    console.warn('[Arigato PostgreSQL] DATABASE_URL is not set. Running with empty in-memory state (db.json disabled).');
+    memoryFallbackDb = createEmptyDb();
     return { database: 'PostgreSQL', dbHost, dbConnected: false };
   }
 
@@ -832,53 +913,20 @@ async function initDatabase() {
     await client.query('SELECT 1');
     await createTablesAndIndexes(client);
 
-    // One-time migration from backend/data/db.json if users table is empty
-    const countRes = await client.query('SELECT COUNT(*)::int AS cnt FROM users');
-    const userCount = Number(countRes.rows[0]?.cnt || 0);
-    const legacyData = userCount === 0 ? readLegacyJsonIfExists() : null;
-
-    if (userCount === 0 && legacyData) {
-      console.log(
-        `[Arigato PostgreSQL] Migrating legacy db.json -> PostgreSQL (${legacyData.users.length} users, ${legacyData.animes.length} animes, ${legacyData.bookmarks.length} bookmarks, ${legacyData.history.length} history, ${legacyData.notifications.length} notifications)...`,
-      );
-      await client.query('BEGIN');
-      try {
-        await upsertSnapshotInTransaction(client, legacyData, { replaceAll: false });
-
-        // Migrate historical voiceover/language activity into analytics_events once
-        for (const h of legacyData.history || []) {
-          await client.query(
-            `
-            INSERT INTO analytics_events (
-              event_type, user_email, anime_id, anime_title, voiceover, language, created_at
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            `,
-            [
-              'watch_migrated',
-              h.userEmail ? String(h.userEmail).trim().toLowerCase() : null,
-              h.animeId ? String(h.animeId).trim() : null,
-              h.title ? String(h.title).trim() : null,
-              h.voiceover || h.selectedVoiceover || 'AniLibria',
-              h.selectedLanguage || h.language || 'kk',
-              toIsoDate(h.updatedAt),
-            ],
-          );
-        }
-
-        await client.query('COMMIT');
-        console.log('[Arigato PostgreSQL] Legacy db.json migration completed successfully.');
-      } catch (migErr) {
-        await client.query('ROLLBACK').catch(() => {});
-        console.error('[Arigato PostgreSQL] Migration error:', migErr.message);
-      }
-    }
+    const liveCounts = await client.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM users) AS users,
+        (SELECT COUNT(*)::int FROM animes) AS animes,
+        (SELECT COUNT(*)::int FROM bookmarks) AS bookmarks,
+        (SELECT COUNT(*)::int FROM watch_history) AS history,
+        (SELECT COUNT(*)::int FROM notifications) AS notifications
+    `);
+    const counts = liveCounts.rows[0] || {};
 
     dbConnected = true;
     lastDbError = null;
-    cachedDb = await loadAllFromPostgres(activePool);
     console.log(
-      `[Arigato PostgreSQL] Connected to ${dbHost} (users=${cachedDb.users.length}, animes=${cachedDb.animes.length}, bookmarks=${cachedDb.bookmarks.length}, history=${cachedDb.history.length})`,
+      `[Arigato PostgreSQL] Connected to ${dbHost} (live SQL, no db.json seed: users=${counts.users || 0}, animes=${counts.animes || 0}, bookmarks=${counts.bookmarks || 0}, history=${counts.history || 0}, notifications=${counts.notifications || 0})`,
     );
     return { database: 'PostgreSQL', dbHost, dbConnected: true };
   } catch (err) {
@@ -887,9 +935,6 @@ async function initDatabase() {
     console.warn(
       `[Arigato PostgreSQL] Could not connect to ${dbHost}: ${err.message}. Check DATABASE_URL in backend/.env.`,
     );
-    if (!cachedDb) {
-      cachedDb = ensureShape(readLegacyJsonIfExists() || DEFAULT_DB);
-    }
     return {
       database: 'PostgreSQL',
       dbHost,
@@ -901,23 +946,95 @@ async function initDatabase() {
   }
 }
 
-function getDb() {
-  if (!cachedDb) {
-    cachedDb = ensureShape(readLegacyJsonIfExists() || DEFAULT_DB);
+/**
+ * Always returns LIVE data directly from PostgreSQL when DATABASE_URL is configured.
+ * Zero stale in-memory cache; never reads or writes db.json.
+ */
+async function getDb() {
+  if (!isPostgresConfigured()) {
+    return memoryFallbackDb;
   }
-  return cachedDb;
+  const activePool = getPool();
+  if (!activePool) {
+    return createEmptyDb();
+  }
+  try {
+    const fresh = await loadAllFromPostgres(activePool);
+    dbConnected = true;
+    lastDbError = null;
+    return fresh;
+  } catch (err) {
+    dbConnected = false;
+    lastDbError = err.message;
+    console.error('[Arigato PostgreSQL] Live getDb() query failed:', err.message);
+    return createEmptyDb();
+  }
 }
 
 /**
- * Serialized atomic mutation queue backed by PostgreSQL transactions.
+ * Serialized atomic mutation directly against live PostgreSQL tables.
+ * Loads fresh SQL rows inside the transaction before running `mutator(db)`,
+ * then writes ONLY the modified sections back to PostgreSQL (never writes db.json).
  */
 function mutateDb(mutator) {
   const job = writeQueue.then(async () => {
-    const db = getDb();
-    const result = await mutator(db);
-    db.meta.updatedAt = new Date().toISOString();
-    await syncSnapshotToPostgres(db);
-    return result;
+    if (!isPostgresConfigured()) {
+      const result = await mutator(memoryFallbackDb);
+      memoryFallbackDb.meta.updatedAt = new Date().toISOString();
+      return result;
+    }
+
+    const activePool = getPool();
+    if (!activePool) {
+      throw new Error('PostgreSQL pool unavailable');
+    }
+
+    const client = await activePool.connect();
+    try {
+      await client.query('BEGIN');
+      const db = await loadAllFromPostgres(client);
+
+      const before = {
+        users: JSON.stringify(db.users),
+        animes: JSON.stringify(db.animes),
+        bookmarks: JSON.stringify(db.bookmarks),
+        history: JSON.stringify(db.history),
+        notifications: JSON.stringify(db.notifications),
+        artworkCache: JSON.stringify(db.artworkCache),
+        episodeDubs: JSON.stringify(db.episodeDubs),
+        analytics: JSON.stringify(db.analytics),
+      };
+
+      const result = await mutator(db);
+      db.meta.updatedAt = new Date().toISOString();
+
+      const changed = {
+        users: JSON.stringify(db.users) !== before.users,
+        animes: JSON.stringify(db.animes) !== before.animes,
+        bookmarks: JSON.stringify(db.bookmarks) !== before.bookmarks,
+        history: JSON.stringify(db.history) !== before.history,
+        notifications: JSON.stringify(db.notifications) !== before.notifications,
+        artworkCache: JSON.stringify(db.artworkCache) !== before.artworkCache,
+        episodeDubs: JSON.stringify(db.episodeDubs) !== before.episodeDubs,
+        analytics: JSON.stringify(db.analytics) !== before.analytics,
+      };
+
+      const hasAnyChange = Object.values(changed).some(Boolean);
+      if (hasAnyChange) {
+        await syncChangedSectionsInTransaction(client, db, changed);
+      }
+
+      await client.query('COMMIT');
+      dbConnected = true;
+      lastDbError = null;
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[Arigato PostgreSQL] mutateDb transaction failed:', err.message);
+      throw err;
+    } finally {
+      client.release();
+    }
   });
   writeQueue = job.catch(() => {});
   return job;
@@ -974,7 +1091,7 @@ function findUserByIdentifier(db, { id, email }) {
   const cleanId = String(id || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
   return (
-    db.users.find((u) => {
+    (db.users || []).find((u) => {
       if (
         cleanEmail &&
         String(u.email || '').trim().toLowerCase() === cleanEmail
@@ -991,12 +1108,15 @@ function findUserByIdentifier(db, { id, email }) {
 
 module.exports = {
   DB_FILE,
+  isPostgresConfigured,
   getPool,
   query,
   initDatabase,
   checkDbHealth,
   getDbConnectionInfo,
   recordAnalyticsEvent,
+  updateAnalyticsDirect,
+  findUserByIdentifierSql,
   closeDatabase,
   getDb,
   mutateDb,

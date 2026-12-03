@@ -17,6 +17,7 @@ const {
   initDatabase,
   checkDbHealth,
   recordAnalyticsEvent,
+  findUserByIdentifierSql,
   getDb,
   mutateDb,
   sanitizeUser,
@@ -197,8 +198,8 @@ app.get('/admin', (req, res) => {
 });
 
 app.get('/api/health', async (req, res) => {
-  const db = getDb();
   const health = await checkDbHealth();
+  const db = await getDb();
   res.json({
     success: true,
     status: 'ok',
@@ -395,8 +396,7 @@ app.post('/api/auth/login', async (req, res) => {
     });
   }
 
-  const dbSnapshot = getDb();
-  const existing = findUserByIdentifier(dbSnapshot, { email });
+  const existing = await findUserByIdentifierSql({ email });
 
   if (!existing) {
     return res.status(404).json({
@@ -455,10 +455,9 @@ app.post('/api/auth/google', (req, res) => {
 });
 
 // GET /api/auth/status — checks whether active user is banned or valid
-app.get('/api/auth/status', (req, res) => {
+app.get('/api/auth/status', async (req, res) => {
   const identity = extractCallerIdentity(req);
-  const db = getDb();
-  const user = findUserByIdentifier(db, identity);
+  const user = await findUserByIdentifierSql(identity);
   if (!user) {
     return res.json({
       success: true,
@@ -490,8 +489,8 @@ app.get('/api/auth/status', (req, res) => {
 });
 
 // GET /api/users
-app.get('/api/users', (req, res) => {
-  const db = getDb();
+app.get('/api/users', async (req, res) => {
+  const db = await getDb();
   const users = db.users.map(sanitizeUser);
   res.json({
     success: true,
@@ -505,7 +504,7 @@ app.get('/api/users', (req, res) => {
 // 2. ANIME CATALOG CRUD (STRICT TMDB IMAGES ONLY)
 // ---------------------------------------------------------------------------
 app.get('/api/animes', async (req, res) => {
-  const db = getDb();
+  const db = await getDb();
   let list = db.animes.slice();
 
   const rawGenre = String(req.query.genre || '').trim();
@@ -657,7 +656,7 @@ app.post('/api/artwork/batch', async (req, res) => {
     return res.json({ success: true, count: 0, data: {}, items: {} });
   }
   try {
-    const db = getDb();
+    const db = await getDb();
     const resolvedMap = await resolveBatchAnimeArtwork({
       db,
       mutateDb,
@@ -858,7 +857,7 @@ app.get('/api/animes/new-releases', async (req, res) => {
 });
 
 app.get('/api/animes/:id', async (req, res) => {
-  const db = getDb();
+  const db = await getDb();
   const id = String(req.params.id || '').trim();
   const seasonRaw = Number(req.query.season || 0);
   const season = Number.isInteger(seasonRaw) && seasonRaw >= 1 ? seasonRaw : null;
@@ -1023,7 +1022,7 @@ app.get('/api/catalog/anime/:id', async (req, res) => {
     });
   }
   try {
-    const db = getDb();
+    const db = await getDb();
     const detail = await getAnimeCatalogDetail({
       db,
       mutateDb,
@@ -1071,7 +1070,7 @@ app.get('/api/animes/:id/artwork', async (req, res) => {
   const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
 
   try {
-    const db = getDb();
+    const db = await getDb();
     const artwork = await resolveArtworkByAnyId({
       db,
       mutateDb,
@@ -1107,7 +1106,7 @@ app.get('/api/animes/:id/seasons/:seasonNumber', async (req, res) => {
   const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
 
   try {
-    const db = getDb();
+    const db = await getDb();
     const artwork = await resolveAnimeArtwork({
       db,
       mutateDb,
@@ -1319,7 +1318,7 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
     let synonyms = [];
 
     // Enrich missing metadata from local DB + AniList (imageless, cached)
-    const db = getDb();
+    const db = await getDb();
     const localAnime = Array.isArray(db?.animes)
       ? db.animes.find((a) => String(a.id) === rawAnilistId) || null
       : null;
@@ -1556,7 +1555,7 @@ app.get('/api/animes/:id/episodes', async (req, res) => {
   const proxyBaseUrl = `${req.protocol}://${req.get('host')}`;
 
   try {
-    const db = getDb();
+    const db = await getDb();
     const aggregated = await aggregateEpisodeDubs({
       db,
       animeId,
@@ -1819,8 +1818,8 @@ function getCallerBookmarkFilter(req) {
   };
 }
 
-app.get('/api/bookmarks', (req, res) => {
-  const db = getDb();
+app.get('/api/bookmarks', async (req, res) => {
+  const db = await getDb();
   const { userEmail, userId } = getCallerBookmarkFilter(req);
 
   let items = db.bookmarks;
@@ -1978,8 +1977,8 @@ app.delete('/api/bookmarks', async (req, res) => {
 // ---------------------------------------------------------------------------
 // 4. WATCH HISTORY & PLAYBACK ANALYTICS
 // ---------------------------------------------------------------------------
-app.get('/api/history', (req, res) => {
-  const db = getDb();
+app.get('/api/history', async (req, res) => {
+  const db = await getDb();
   const sorted = db.history
     .slice()
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
@@ -2180,8 +2179,8 @@ app.post('/api/analytics/watch', async (req, res) => {
   return res.json({ success: true, data: recorded });
 });
 
-app.get('/api/notifications', (req, res) => {
-  const db = getDb();
+app.get('/api/notifications', async (req, res) => {
+  const db = await getDb();
   const items = db.notifications
     .slice()
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -2197,8 +2196,8 @@ app.get('/api/notifications', (req, res) => {
 // ---------------------------------------------------------------------------
 const KZ_MONTHS = ['Қаң', 'Ақп', 'Нау', 'Сәу', 'Мам', 'Мау', 'Шіл', 'Там', 'Қыр', 'Қаз', 'Қар', 'Жел'];
 
-app.get('/api/admin/stats', (req, res) => {
-  const db = getDb();
+app.get('/api/admin/stats', async (req, res) => {
+  const db = await getDb();
   const now = new Date();
   const todayKey = now.toISOString().slice(0, 10);
   const currentYear = now.getUTCFullYear();
@@ -2403,8 +2402,8 @@ app.get('/api/admin/stats', (req, res) => {
 });
 
 // GET /api/admin/users
-app.get('/api/admin/users', (req, res) => {
-  const db = getDb();
+app.get('/api/admin/users', async (req, res) => {
+  const db = await getDb();
   const q = String(req.query.q || '').trim().toLowerCase();
   let users = db.users.map(sanitizeUser);
   if (q) {
@@ -2463,8 +2462,8 @@ app.post('/api/admin/users/:id/ban', async (req, res) => {
 });
 
 // GET/POST/DELETE /api/admin/animes
-app.get('/api/admin/animes', (req, res) => {
-  const db = getDb();
+app.get('/api/admin/animes', async (req, res) => {
+  const db = await getDb();
   res.json({
     success: true,
     count: db.animes.length,
@@ -2475,8 +2474,8 @@ app.get('/api/admin/animes', (req, res) => {
 app.post('/api/admin/animes', createOrUpsertAnime);
 
 // GET /api/admin/dubs — list all admin-added custom voiceover links
-app.get('/api/admin/dubs', (req, res) => {
-  const db = getDb();
+app.get('/api/admin/dubs', async (req, res) => {
+  const db = await getDb();
   const animeMap = new Map(db.animes.map((a) => [String(a.id), a]));
   const items = (db.episodeDubs || [])
     .slice()
@@ -2592,8 +2591,8 @@ app.delete('/api/admin/animes/:id', async (req, res) => {
 });
 
 // GET/POST/DELETE /api/admin/notifications
-app.get('/api/admin/notifications', (req, res) => {
-  const db = getDb();
+app.get('/api/admin/notifications', async (req, res) => {
+  const db = await getDb();
   res.json({
     success: true,
     count: db.notifications.length,
