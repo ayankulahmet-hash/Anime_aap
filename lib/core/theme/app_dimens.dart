@@ -6,44 +6,32 @@ import '../../utils/platform_layout.dart';
 
 /// Экран өлшемдері мен адаптивті (Responsive) брейкпоинттар.
 /// Барлық брейкпоинттар тек осы файлда сақталады:
-/// - Сотка (mobile): Android/iOS немесе width < 768
-/// - Планшет (tablet): Web/ПК && 768 <= width < 1100
-/// - Ноутбук / ПК (desktop): Web/ПК && width >= 1100
+/// - Телефон (mobile): width < 600 (немесе нативті телефон shortestSide < 600)
+/// - Планшет / Ноутбук / ПК / 4K: width >= 600 (бір ортақ веб-интерфейс)
 abstract final class Responsive {
-  static const double mobileBreakpoint = 768.0;
+  static const double mobileBreakpoint = 600.0;
   static const double desktopBreakpoint = 1100.0;
   static const double contentMaxWidth = 1440.0;
 
   static bool isMobile(BuildContext context) {
-    if (PlatformLayout.isMobilePlatform ||
-        !PlatformLayout.isWebOrDesktopPlatform) {
-      return true;
-    }
-    return MediaQuery.sizeOf(context).width < mobileBreakpoint;
+    return PlatformLayout.isMobileLayout(context);
   }
 
   static bool isTablet(BuildContext context) {
-    if (PlatformLayout.isMobilePlatform ||
-        !PlatformLayout.isWebOrDesktopPlatform) {
-      return false;
-    }
+    if (isMobile(context)) return false;
     final double width = MediaQuery.sizeOf(context).width;
     return width >= mobileBreakpoint && width < desktopBreakpoint;
   }
 
   static bool isDesktop(BuildContext context) {
-    if (PlatformLayout.isMobilePlatform ||
-        !PlatformLayout.isWebOrDesktopPlatform) {
-      return false;
-    }
+    if (isMobile(context)) return false;
     return MediaQuery.sizeOf(context).width >= desktopBreakpoint;
   }
 
-  /// Кең экрандарда (Планшет / ПК) екі шетінен берілетін бос орын (32-48px)
+  /// Кең экрандарда (`width >= 600`) екі шетінен бірдей `48px` шегініс; телефонда `20px`
   static double horizontalPagePadding(BuildContext context) {
     if (isMobile(context)) return 20.0;
-    if (isTablet(context)) return 32.0;
-    return 40.0;
+    return 48.0;
   }
 
   /// Постер торларына (GridView) арналған maxCrossAxisExtent:
@@ -57,19 +45,19 @@ abstract final class Responsive {
   }
 
   /// Көлденең тізімдегі (Home) постер карточкасының ені:
-  /// Телефонда 148 (өзгеріссіз), планшет/десктопта 190.
+  /// Телефонда 148 (өзгеріссіз), планшет/десктопта 185.
   static double horizontalPosterWidth(BuildContext context) =>
-      isMobile(context) ? 148.0 : 190.0;
+      isMobile(context) ? 148.0 : 185.0;
 
   /// Көлденең тізімдегі (Home) постер биіктігі (2:3 пропорциясы):
-  /// Телефонда 214 (өзгеріссіз), планшет/десктопта 274.
+  /// Телефонда 214 (өзгеріссіз), планшет/десктопта 277.5 (185 * 3 / 2).
   static double horizontalPosterHeight(BuildContext context) =>
-      isMobile(context) ? 214.0 : 274.0;
+      isMobile(context) ? 214.0 : 277.5;
 
   /// Көлденең тізім контейнерінің жалпы биіктігі:
-  /// Телефонда 274 (өзгеріссіз), планшет/десктопта 340.
+  /// Телефонда 296 (+16px карточка атауы мен серия саны кесілмеуі үшін), планшет/десктопта 344.
   static double horizontalSectionHeight(BuildContext context) =>
-      isMobile(context) ? 274.0 : 340.0;
+      isMobile(context) ? 296.0 : 344.0;
 
   /// "Көруді жалғастыру" карточкасының ені (16:9 формат):
   /// Телефонда 268, планшет/десктопта 310.
@@ -77,11 +65,11 @@ abstract final class Responsive {
       isMobile(context) ? 268.0 : 310.0;
 
   /// Hero баннер биіктігі:
-  /// Телефонда өзгеріссіз (535 + topPadding * 0.2),
+  /// Телефонда ықшам (экранның 50%, 400–460px), астындағы бірінші «Танымал анимелер» қатары анық көрінуі үшін;
   /// Планшет/ПК-да кинематографиялық биіктік (520–600px).
   static double heroBannerHeight(BuildContext context, double topPadding) {
     if (isMobile(context)) {
-      return 535.0 + topPadding * 0.2;
+      return (MediaQuery.sizeOf(context).height * 0.50).clamp(400.0, 460.0);
     }
     final double width = MediaQuery.sizeOf(context).width;
     final double screenHeight = MediaQuery.sizeOf(context).height;

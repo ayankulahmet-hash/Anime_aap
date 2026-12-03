@@ -146,6 +146,7 @@ enum AudioSourceType {
       return dreamcastRussian;
     }
     if (lower == 'original_sub' ||
+        lower == 'allanime_sub' ||
         lower == 'japanese_original' ||
         lower == 'consumet_sub' ||
         lower == 'ru_sub' ||
@@ -156,6 +157,7 @@ enum AudioSourceType {
       return japaneseOriginal;
     }
     if (lower == 'english_dub' ||
+        lower == 'allanime_dub' ||
         lower == 'consumet_dub' ||
         lower == 'en_dub' ||
         lower == 'dub') {
@@ -185,6 +187,59 @@ class SubtitleTrackInfo {
     required this.label,
     required this.url,
   });
+}
+
+/// Kodik студиясының (Студийная Банда, Dream Cast, AniDUB т.б.) нақты сериялық embed опциясы
+class KodikStudioOption {
+  final String id;
+  final int? translationId;
+  final String studio;
+  final String type; // 'voice' | 'subtitles'
+  final int episodesCount;
+  final String embedUrl;
+
+  const KodikStudioOption({
+    required this.id,
+    this.translationId,
+    required this.studio,
+    this.type = 'voice',
+    this.episodesCount = 0,
+    required this.embedUrl,
+  });
+
+  bool get isValid => studio.trim().isNotEmpty && embedUrl.trim().isNotEmpty;
+
+  factory KodikStudioOption.fromJson(Map<String, dynamic> json) {
+    final rawTrans = json['translationId'];
+    final int? parsedTrans = rawTrans is num
+        ? rawTrans.toInt()
+        : int.tryParse((rawTrans ?? '').toString());
+    final rawEps = json['episodesCount'];
+    final int parsedEps = rawEps is num
+        ? rawEps.toInt()
+        : (int.tryParse((rawEps ?? '').toString()) ?? 0);
+    return KodikStudioOption(
+      id: (json['id'] ?? '').toString().trim(),
+      translationId: parsedTrans,
+      studio: (json['studio'] ?? json['label'] ?? '').toString().trim(),
+      type: (json['type'] ?? 'voice').toString().trim().toLowerCase(),
+      episodesCount: parsedEps,
+      embedUrl: (json['embedUrl'] ?? '').toString().trim(),
+    );
+  }
+}
+
+/// Бірыңғай `/api/animes/:anilistId/streams` жауабы (тек нақты бар тректер + Kodik студиялары)
+class EpisodeStreamsBundle {
+  final List<DubTrackOption> tracks;
+  final List<KodikStudioOption> kodikStudios;
+
+  const EpisodeStreamsBundle({
+    this.tracks = const [],
+    this.kodikStudios = const [],
+  });
+
+  bool get hasAnySource => tracks.isNotEmpty || kodikStudios.isNotEmpty;
 }
 
 /// Бэкендтен немесе агрегатордан келетін нақты озвучка (Dub) опциясы
@@ -2070,17 +2125,17 @@ class JapaneseOriginalSource extends AudioSource {
 }
 
 /// Барлық қолжетімді аудио дереккөздерінің орталық реестрі.
-/// Қатаң 3 негізгі жарнамасыз орысша озвучка + Оригинал (Жапонша):
+/// Қатаң 4 жарнамасыз дыбыстама:
 /// 1. AniLibria (RU, әдепкі / default)
-/// 2. AnimeVost (RU, жарнамасыз HD .mp4)
-/// 3. Dream Cast (RU, жарнамасыз 1080p/720p HLS)
-/// 4. Оригинал (Жапонша) (JA + Sub)
+/// 2. AnimeVost (RU, жарнамасыз HD .mp4/.m3u8)
+/// 3. Оригинал (Жапонша) (JA + Sub, AllAnime)
+/// 4. English Dub (EN, AllAnime)
 class AudioSourceRegistry {
   static final List<AudioSource> _sources = [
     const AniLibriaSource(),
     const AnimeVostSource(),
-    const DreamCastSource(),
     const JapaneseOriginalSource(),
+    const ConsumetDubSource(),
   ];
 
   /// Басымдық ретімен жүйеленген аудио дереккөздері
@@ -2099,15 +2154,8 @@ class AudioSourceRegistry {
         lower.contains('animevost')) {
       return getById('animevost_ru');
     }
-    if (lower == 'dreamcast' ||
-        lower == 'dreamcast_ru' ||
-        lower == 'sovetromantica' ||
-        lower == 'sovetromantica_ru' ||
-        lower.contains('dream') ||
-        lower.contains('sovetromantica')) {
-      return getById('dreamcast_ru');
-    }
     if (lower == 'original_sub' ||
+        lower == 'allanime_sub' ||
         lower == 'japanese_original' ||
         lower == 'consumet_sub' ||
         lower == 'ru_sub' ||
@@ -2118,6 +2166,14 @@ class AudioSourceRegistry {
         lower.contains('оригинал') ||
         lower.contains('жапон')) {
       return getById('original_sub');
+    }
+    if (lower == 'english_dub' ||
+        lower == 'allanime_dub' ||
+        lower == 'consumet_dub' ||
+        lower == 'en_dub' ||
+        lower == 'dub' ||
+        lower.contains('english')) {
+      return getById('english_dub');
     }
     return null;
   }
@@ -2143,8 +2199,8 @@ class AudioSourceRegistry {
       ..addAll([
         const AniLibriaSource(),
         const AnimeVostSource(),
-        const DreamCastSource(),
         const JapaneseOriginalSource(),
+        const ConsumetDubSource(),
       ]);
   }
 }
@@ -2690,303 +2746,226 @@ class VideoRepository {
     );
   }
 
-  /// ЕҢ ЖЫЛДАМ ЖӘНЕ ҚАТАҢ ТЕКСЕРІЛГЕН АҒЫНДЫ АЛУ:
-  /// Тек `anilistId` арқылы бэкендтегі `anime_mapping.json` (`verified` / `auto` / `none`)
-  /// ережесімен тексерілген 3 дыбыстаманы ғана қайтарады (`none` болса ешқашан бөтен аниме ашпайды!).
+  static DubTrackOption? _parseStreamTrackJson(Map<String, dynamic> raw) {
+    final String rawUrl = (raw['url'] ?? raw['videoUrl'] ?? '').toString().trim();
+
+    final Map<String, String> qualities = <String, String>{};
+    final dynamic rawQ = raw['qualities'];
+    if (rawQ is List) {
+      for (final item in rawQ.whereType<Map>()) {
+        final qLabel = (item['label'] ?? '').toString().trim();
+        final qUrl = (item['url'] ?? '').toString().trim();
+        if (qLabel.isNotEmpty && qUrl.isNotEmpty) {
+          qualities[qLabel] = qUrl;
+        }
+      }
+    } else if (rawQ is Map) {
+      for (final entry in rawQ.entries) {
+        final qUrl = (entry.value ?? '').toString().trim();
+        if (qUrl.isNotEmpty) {
+          qualities[entry.key.toString()] = qUrl;
+        }
+      }
+    }
+
+    final String effectiveUrl = rawUrl.isNotEmpty
+        ? rawUrl
+        : (qualities.values.isNotEmpty ? qualities.values.first : '');
+    if (effectiveUrl.isEmpty) return null;
+    if (qualities.isEmpty) {
+      qualities['Auto'] = effectiveUrl;
+    }
+
+    final List<SubtitleTrackInfo> subtitles = <SubtitleTrackInfo>[];
+    if (raw['subtitles'] is List) {
+      for (final s in (raw['subtitles'] as List).whereType<Map>()) {
+        final sUrl = (s['url'] ?? '').toString().trim();
+        final sLbl =
+            (s['label'] ?? s['language'] ?? 'Subtitles').toString().trim();
+        if (sUrl.isNotEmpty) {
+          subtitles.add(SubtitleTrackInfo(label: sLbl, url: sUrl));
+        }
+      }
+    }
+
+    final String rawId = (raw['id'] ?? '').toString().trim().toLowerCase();
+    final String? normId = AudioSourceRegistry.getById(rawId)?.id;
+    final String finalId = normId ?? (rawId.isNotEmpty ? rawId : 'custom');
+
+    String label;
+    String lang;
+    String kind;
+    String flagEmoji;
+    if (finalId == 'anilibria_ru') {
+      label = 'AniLibria';
+      lang = 'ru';
+      kind = 'dub';
+      flagEmoji = '🇷🇺';
+    } else if (finalId == 'animevost_ru') {
+      label = 'AnimeVost';
+      lang = 'ru';
+      kind = 'dub';
+      flagEmoji = '🇷🇺';
+    } else if (finalId == 'original_sub') {
+      label = AppLocalizations.t('audio_opt_japanese_original');
+      lang = 'ja';
+      kind = 'sub';
+      flagEmoji = '🇯🇵';
+    } else if (finalId == 'english_dub') {
+      label = 'English Dub';
+      lang = 'en';
+      kind = 'dub';
+      flagEmoji = '🇺🇸';
+    } else {
+      label = (raw['label'] ?? raw['name'] ?? finalId).toString().trim();
+      lang = (raw['lang'] ?? raw['language'] ?? 'ru').toString().trim();
+      kind = (raw['kind'] ?? 'dub').toString().trim();
+      flagEmoji = lang == 'ja' ? '🇯🇵' : (lang == 'en' ? '🇺🇸' : '🇷🇺');
+    }
+
+    final int? opStart = raw['opStart'] is num ? (raw['opStart'] as num).toInt() : null;
+    final int? opEnd = raw['opEnd'] is num ? (raw['opEnd'] as num).toInt() : null;
+    final int? edStart = raw['edStart'] is num ? (raw['edStart'] as num).toInt() : null;
+
+    return DubTrackOption(
+      id: finalId,
+      name: label,
+      language: lang,
+      kind: kind,
+      flagEmoji: flagEmoji,
+      videoUrl: effectiveUrl,
+      qualities: qualities,
+      subtitles: subtitles,
+      headers: const {},
+      opStart: opStart,
+      opEnd: opEnd,
+      edStart: edStart,
+      isCustom: raw['isCustom'] == true,
+      isDirectSource: true,
+    );
+  }
+
+  /// Бірыңғай `/api/animes/:anilistId/streams` эндпоинтынан осы аниме мен серияда
+  /// НАҚТЫ БАР дыбыстамаларды (`tracks`) және (егер қосулы болса) `kodikStudios` алады.
+  /// Жоқ дыбыстамалар тізімге МҮЛДЕМ қосылмайды!
+  static Future<EpisodeStreamsBundle> fetchEpisodeStreams(
+    Anime anime,
+    int episode, {
+    bool includeKodik = false,
+    VideoSearchToken? cancelToken,
+  }) async {
+    final String cleanId = anime.id.trim();
+    if (!ApiService.isValidAnilistId(cleanId)) {
+      return const EpisodeStreamsBundle();
+    }
+
+    final response = await ApiService.fetchAnimeStreams(
+      animeId: cleanId,
+      episodeNumber: episode,
+      romajiTitle: anime.romajiTitle,
+      englishTitle: anime.englishTitle,
+      title: anime.title,
+      year: int.tryParse(anime.year),
+      format: anime.format,
+      totalEpisodes: anime.computedEpisodes > 0 ? anime.computedEpisodes : null,
+      includeKodik: includeKodik,
+    );
+
+    if (cancelToken != null && cancelToken.isCancelled) {
+      return const EpisodeStreamsBundle();
+    }
+
+    if (response == null) {
+      return const EpisodeStreamsBundle();
+    }
+
+    final List<DubTrackOption> tracks = <DubTrackOption>[];
+    final Set<String> seenIds = <String>{};
+    if (response['tracks'] is List) {
+      for (final raw in (response['tracks'] as List).whereType<Map>()) {
+        final parsed = _parseStreamTrackJson(Map<String, dynamic>.from(raw));
+        if (parsed == null || !parsed.hasStream) continue;
+        if (seenIds.add(parsed.id)) {
+          tracks.add(parsed);
+        }
+      }
+    }
+
+    final List<KodikStudioOption> kodikStudios = <KodikStudioOption>[];
+    if (includeKodik && response['kodikStudios'] is List) {
+      for (final raw in (response['kodikStudios'] as List).whereType<Map>()) {
+        final studio =
+            KodikStudioOption.fromJson(Map<String, dynamic>.from(raw));
+        if (studio.isValid) {
+          kodikStudios.add(studio);
+        }
+      }
+    }
+
+    return EpisodeStreamsBundle(
+      tracks: tracks,
+      kodikStudios: kodikStudios,
+    );
+  }
+
+  /// ЕҢ ЖЫЛДАМ ЖӘНЕ ДИНАМИКАЛЫҚ АҒЫНДЫ АЛУ:
+  /// Тек `/api/animes/:anilistId/streams` жауабынан нақты табылған дыбыстамаларды ғана қайтарады.
   static Future<DubTrackOption?> fetchFirstPlayableDubFast(
     Anime anime,
     int episode, {
     String? preferredSourceId,
+    bool includeKodik = false,
     VideoSearchToken? cancelToken,
     void Function(List<DubTrackOption> allDubs)? onAllDubsReady,
+    void Function(List<KodikStudioOption> kodikStudios)? onKodikStudiosReady,
   }) async {
-    final String cleanId = anime.id.trim();
-    if (!ApiService.isValidAnilistId(cleanId)) {
-      return null;
-    }
-
-    final String canonicalPref =
-        AudioSourceRegistry.getById(preferredSourceId ?? '')?.id ?? 'anilibria_ru';
-
-    final aggregated = await ApiService.fetchAggregatedEpisodeDubs(
-      animeId: cleanId,
-      episodeNumber: episode,
-      title: anime.englishTitle.isNotEmpty ? anime.englishTitle : anime.title,
-      englishTitle: anime.englishTitle,
-      romajiTitle: anime.romajiTitle,
-      year: int.tryParse(anime.year),
-      format: anime.format,
-      totalEpisodes: anime.computedEpisodes > 0 ? anime.computedEpisodes : null,
+    final bundle = await fetchEpisodeStreams(
+      anime,
+      episode,
+      includeKodik: includeKodik,
+      cancelToken: cancelToken,
     );
 
     if (cancelToken != null && cancelToken.isCancelled) {
       return null;
     }
 
-    if (aggregated == null ||
-        aggregated['status'] == 'none' ||
-        aggregated['unavailable'] == true ||
-        aggregated['dubs'] is! List) {
+    if (onAllDubsReady != null) {
+      onAllDubsReady(bundle.tracks);
+    }
+    if (onKodikStudiosReady != null) {
+      onKodikStudiosReady(bundle.kodikStudios);
+    }
+
+    if (bundle.tracks.isEmpty) {
       return null;
     }
 
-    DubTrackOption? libriaDub;
-    DubTrackOption? vostDub;
-    DubTrackOption? dcDub;
-    DubTrackOption? subDub;
+    final String canonicalPref =
+        AudioSourceRegistry.getById(preferredSourceId ?? '')?.id ?? 'anilibria_ru';
 
-    for (final raw in (aggregated['dubs'] as List).whereType<Map>()) {
-      final d = DubTrackOption.fromJson(Map<String, dynamic>.from(raw));
-      if (!d.hasStream) continue;
-      final normId = AudioSourceRegistry.getById(d.id)?.id;
-      if (normId == 'anilibria_ru' && (libriaDub == null || d.isCustom)) {
-        libriaDub = DubTrackOption(
-          id: 'anilibria_ru',
-          name: 'AniLibria',
-          language: 'ru',
-          kind: 'dub',
-          flagEmoji: '🇷🇺',
-          videoUrl: d.videoUrl,
-          qualities: d.qualities,
-          subtitles: d.subtitles,
-          headers: d.headers,
-          opStart: d.opStart,
-          opEnd: d.opEnd,
-          isCustom: d.isCustom,
-          isDirectSource: true,
-        );
-      } else if (normId == 'animevost_ru' && (vostDub == null || d.isCustom)) {
-        vostDub = DubTrackOption(
-          id: 'animevost_ru',
-          name: 'AnimeVost',
-          language: 'ru',
-          kind: 'dub',
-          flagEmoji: '🇷🇺',
-          videoUrl: d.videoUrl,
-          qualities: d.qualities,
-          subtitles: d.subtitles,
-          headers: const {},
-          opStart: d.opStart ?? libriaDub?.opStart,
-          opEnd: d.opEnd ?? libriaDub?.opEnd,
-          isCustom: d.isCustom,
-          isDirectSource: true,
-        );
-      } else if (normId == 'dreamcast_ru' && (dcDub == null || d.isCustom)) {
-        dcDub = DubTrackOption(
-          id: 'dreamcast_ru',
-          name: 'Dream Cast',
-          language: 'ru',
-          kind: 'dub',
-          flagEmoji: '🇷🇺',
-          videoUrl: d.videoUrl,
-          qualities: d.qualities,
-          subtitles: d.subtitles,
-          headers: const {},
-          opStart: d.opStart ?? libriaDub?.opStart,
-          opEnd: d.opEnd ?? libriaDub?.opEnd,
-          isCustom: d.isCustom,
-          isDirectSource: true,
-        );
-      } else if (normId == 'original_sub') {
-        subDub = DubTrackOption(
-          id: 'original_sub',
-          name: 'Оригинал (Жапонша)',
-          language: 'ja',
-          kind: 'sub',
-          flagEmoji: '🇯🇵',
-          videoUrl: d.videoUrl,
-          qualities: d.qualities,
-          subtitles: d.subtitles,
-          headers: const {},
-          opStart: d.opStart ?? libriaDub?.opStart,
-          opEnd: d.opEnd ?? libriaDub?.opEnd,
-          isCustom: d.isCustom,
-          isDirectSource: true,
-        );
-      }
-    }
-
-    final List<DubTrackOption> canonicalFour = [
-      DubTrackOption(
-        id: 'anilibria_ru',
-        name: 'AniLibria',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-        videoUrl: libriaDub?.videoUrl ?? '',
-        qualities: libriaDub?.qualities ?? const {},
-        headers: libriaDub?.headers ?? const {},
-        opStart: libriaDub?.opStart,
-        opEnd: libriaDub?.opEnd,
-        isCustom: libriaDub?.isCustom ?? false,
-        isDirectSource: libriaDub?.hasStream ?? false,
-      ),
-      DubTrackOption(
-        id: 'animevost_ru',
-        name: 'AnimeVost',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-        videoUrl: vostDub?.videoUrl ?? '',
-        qualities: vostDub?.qualities ?? const {},
-        headers: const {},
-        opStart: vostDub?.opStart ?? libriaDub?.opStart,
-        opEnd: vostDub?.opEnd ?? libriaDub?.opEnd,
-        isCustom: vostDub?.isCustom ?? false,
-        isDirectSource: vostDub?.hasStream ?? false,
-      ),
-      DubTrackOption(
-        id: 'dreamcast_ru',
-        name: 'Dream Cast',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-        videoUrl: dcDub?.videoUrl ?? '',
-        qualities: dcDub?.qualities ?? const {},
-        headers: const {},
-        opStart: dcDub?.opStart ?? libriaDub?.opStart,
-        opEnd: dcDub?.opEnd ?? libriaDub?.opEnd,
-        isCustom: dcDub?.isCustom ?? false,
-        isDirectSource: dcDub?.hasStream ?? false,
-      ),
-      DubTrackOption(
-        id: 'original_sub',
-        name: 'Оригинал (Жапонша)',
-        language: 'ja',
-        kind: 'sub',
-        flagEmoji: '🇯🇵',
-        videoUrl: subDub?.videoUrl ?? '',
-        qualities: subDub?.qualities ?? const {},
-        subtitles: subDub?.subtitles ?? const [],
-        headers: const {},
-        opStart: subDub?.opStart ?? libriaDub?.opStart,
-        opEnd: subDub?.opEnd ?? libriaDub?.opEnd,
-        isCustom: subDub?.isCustom ?? false,
-        isDirectSource: subDub?.hasStream ?? false,
-      ),
-    ];
-
-    if (onAllDubsReady != null) {
-      onAllDubsReady(canonicalFour);
-    }
-
-    final preferredReady = canonicalFour
+    final preferredReady = bundle.tracks
         .where((d) => d.id == canonicalPref && d.hasStream)
         .firstOrNull;
-    final nextRussianReady = canonicalFour
+    final nextRussianReady = bundle.tracks
         .where((d) => d.language == 'ru' && d.hasStream)
         .firstOrNull;
-    final anyReady = canonicalFour.where((d) => d.hasStream).firstOrNull;
-    return preferredReady ?? nextRussianReady ?? anyReady;
+    return preferredReady ?? nextRussianReady ?? bundle.tracks.first;
   }
 
-  /// Барлық 3 негізгі орысша озвучканы (`AniLibria`, `AnimeVost`, `Dream Cast`) + `Оригинал (Жапонша)` тек `anilistId` арқылы жинау.
+  /// Осы аниме мен серияда нақты бар дыбыстамаларды жинау (бос слоттарсыз).
   static Future<List<DubTrackOption>> fetchAvailableDubs(
     Anime anime,
     int episode, {
     VideoSearchToken? cancelToken,
   }) async {
-    final String cleanId = anime.id.trim();
-    if (!ApiService.isValidAnilistId(cleanId)) {
-      return const [];
-    }
-
-    final aggregated = await ApiService.fetchAggregatedEpisodeDubs(
-      animeId: cleanId,
-      episodeNumber: episode,
-      title: anime.englishTitle.isNotEmpty ? anime.englishTitle : anime.title,
-      englishTitle: anime.englishTitle,
-      romajiTitle: anime.romajiTitle,
-      year: int.tryParse(anime.year),
-      format: anime.format,
-      totalEpisodes: anime.computedEpisodes > 0 ? anime.computedEpisodes : null,
+    final bundle = await fetchEpisodeStreams(
+      anime,
+      episode,
+      includeKodik: false,
+      cancelToken: cancelToken,
     );
-
-    DubTrackOption? aggLibria;
-    DubTrackOption? aggVost;
-    DubTrackOption? aggDc;
-    DubTrackOption? aggSub;
-
-    if (aggregated != null &&
-        aggregated['status'] != 'none' &&
-        aggregated['dubs'] is List) {
-      for (final item in (aggregated['dubs'] as List).whereType<Map>()) {
-        final d = DubTrackOption.fromJson(Map<String, dynamic>.from(item));
-        if (!d.hasStream) continue;
-        final canonicalId = AudioSourceRegistry.getById(d.id)?.id;
-        if (canonicalId == 'anilibria_ru' && (aggLibria == null || d.isCustom)) {
-          aggLibria = d;
-        } else if (canonicalId == 'animevost_ru' && (aggVost == null || d.isCustom)) {
-          aggVost = d;
-        } else if (canonicalId == 'dreamcast_ru' && (aggDc == null || d.isCustom)) {
-          aggDc = d;
-        } else if (canonicalId == 'original_sub' && (aggSub == null || d.isCustom)) {
-          aggSub = d;
-        }
-      }
-    }
-
-    final String aniUrl = aggLibria?.videoUrl ?? '';
-
-    return [
-      DubTrackOption(
-        id: 'anilibria_ru',
-        name: 'AniLibria',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-        videoUrl: aniUrl,
-        qualities: aggLibria?.qualities ?? const {},
-        headers: aggLibria?.headers ?? const {},
-        opStart: aggLibria?.opStart,
-        opEnd: aggLibria?.opEnd,
-        isDirectSource: aniUrl.isNotEmpty,
-        isCustom: aggLibria?.isCustom ?? false,
-      ),
-      DubTrackOption(
-        id: 'animevost_ru',
-        name: 'AnimeVost',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-        videoUrl: aggVost?.videoUrl ?? '',
-        qualities: aggVost?.qualities ?? const {},
-        headers: const {},
-        opStart: aggVost?.opStart ?? aggLibria?.opStart,
-        opEnd: aggVost?.opEnd ?? aggLibria?.opEnd,
-        isDirectSource: aggVost != null && aggVost.hasStream,
-        isCustom: aggVost?.isCustom ?? false,
-      ),
-      DubTrackOption(
-        id: 'dreamcast_ru',
-        name: 'Dream Cast',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-        videoUrl: aggDc?.videoUrl ?? '',
-        qualities: aggDc?.qualities ?? const {},
-        headers: const {},
-        opStart: aggDc?.opStart ?? aggLibria?.opStart,
-        opEnd: aggDc?.opEnd ?? aggLibria?.opEnd,
-        isDirectSource: aggDc != null && aggDc.hasStream,
-        isCustom: aggDc?.isCustom ?? false,
-      ),
-      DubTrackOption(
-        id: 'original_sub',
-        name: 'Оригинал (Жапонша)',
-        language: 'ja',
-        kind: 'sub',
-        flagEmoji: '🇯🇵',
-        videoUrl: aggSub?.videoUrl ?? '',
-        qualities: aggSub?.qualities ?? const {},
-        subtitles: aggSub?.subtitles ?? const [],
-        headers: const {},
-        opStart: aggSub?.opStart ?? aggLibria?.opStart,
-        opEnd: aggSub?.opEnd ?? aggLibria?.opEnd,
-        isDirectSource: aggSub != null && aggSub.hasStream,
-        isCustom: aggSub?.isCustom ?? false,
-      ),
-    ];
+    return bundle.tracks;
   }
 
   /// Сыртқы дереккөз жауап бермесе немесе табылмаса, жұмыс істеп тұрған AniLibria HLS ағынына резервтік ауысу
@@ -3417,7 +3396,7 @@ class VideoRepository {
       final String query = candidates[i];
       try {
         final Uri searchUri = Uri.parse(
-          'https://anilibria.top/api/v1/app/search/releases?query=${Uri.encodeComponent(query)}',
+          'https://aniliberty.top/api/v1/app/search/releases?query=${Uri.encodeComponent(query)}',
         );
         final http.Response searchRes = await token.get(
           searchUri,
@@ -3526,7 +3505,7 @@ class VideoRepository {
     final int releaseId = chosen.id;
     try {
       final Uri releaseUri = Uri.parse(
-        'https://anilibria.top/api/v1/anime/releases/$releaseId',
+        'https://aniliberty.top/api/v1/anime/releases/$releaseId',
       );
       debugPrint(
         '[DIAG][Russian (AniLibria)][V1] GET release: $releaseUri (matchedName=${chosen.mainTitle})',
@@ -3774,7 +3753,7 @@ class VideoRepository {
       final String query = candidates[i];
       try {
         final Uri searchUri = Uri.parse(
-          'https://anilibria.top/api/v1/app/search/releases?query=${Uri.encodeComponent(query)}',
+          'https://aniliberty.top/api/v1/app/search/releases?query=${Uri.encodeComponent(query)}',
         );
         final http.Response searchRes = await token.get(
           searchUri,
@@ -3825,7 +3804,7 @@ class VideoRepository {
 
     try {
       final Uri releaseUri = Uri.parse(
-        'https://anilibria.top/api/v1/anime/releases/${matchedCandidate.id}',
+        'https://aniliberty.top/api/v1/anime/releases/${matchedCandidate.id}',
       );
       final http.Response releaseRes = await token.get(
         releaseUri,

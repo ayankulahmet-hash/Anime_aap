@@ -5,6 +5,7 @@ import '../core/localization/app_localizations.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import '../data/anime_repository.dart';
+import '../utils/platform_layout.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
 import 'login_screen.dart';
@@ -90,6 +91,12 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Үлкен экрандарда (shortestSide >= 600) ескі созылған WelcomeScreen көрсетілмейді —
+    // бірден орталанған Arigato SSO Кіру экраны ашылады.
+    if (!PlatformLayout.isMobileLayout(context)) {
+      return const LoginScreen(fromWelcome: true);
+    }
+
     final screenSize = MediaQuery.sizeOf(context);
     final theme = Theme.of(context);
     final bgColor = theme.scaffoldBackgroundColor;

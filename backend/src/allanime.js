@@ -107,6 +107,7 @@ async function postAllAnimeGraphQL(query, variables, timeoutMs = 6500) {
       headers: {
         'User-Agent': CHROME_USER_AGENT,
         Referer: ALLANIME_REFERER,
+        Origin: ALLANIME_REFERER,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },

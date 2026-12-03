@@ -6,9 +6,9 @@ import '../core/theme/app_theme.dart';
 import '../data/api_service.dart';
 import '../data/bookmark_state.dart';
 import '../widgets/arigato_header.dart';
+import '../widgets/mascot_empty_state.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
-import '../widgets/ui_state_widgets.dart';
 import 'main_shell.dart';
 
 /// Хабарламалар экраны (Notifications Screen) — PDF дизайны мен қосымшаның
@@ -94,7 +94,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _NotificationItemData(
           id: 9000 + i,
           section: 'TODAY',
-          tag: (n['tag'] ?? 'Жүйелік').toString(),
+          tag: (n['tag'] ?? AppLocalizations.t('notif_badge_system')).toString(),
           isPrimaryTag: true,
           timeAgo: AppLocalizations.t('notifications_time_15m'),
           title: (n['title'] ?? '').toString(),
@@ -184,13 +184,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     ArigatoHeader(title: AppLocalizations.t('nav_notifications')),
                     SliverFillRemaining(
                       hasScrollBody: false,
-                      child: AppEmptyState(
-                        icon: Icons.notifications_none_rounded,
+                      child: MascotEmptyState(
+                        assetPath: 'assets/images/empty_notifications.gif',
+                        fallbackIcon: Icons.notifications_none_rounded,
                         title: AppLocalizations.t('notifications_empty_title'),
-                        description:
+                        subtitle:
                             AppLocalizations.t('notifications_empty_subtitle'),
-                        ctaLabel: AppLocalizations.t('saved_empty_cta_home'),
-                        onCta: () {
+                        actionLabel: AppLocalizations.t('saved_empty_cta_home'),
+                        onAction: () {
                           if (Navigator.canPop(context)) {
                             Navigator.of(context).pop();
                           }
@@ -317,6 +318,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                       ),
                                     ),
                                 ],
+
+                                if (todayItems.isEmpty &&
+                                    yesterdayItems.isEmpty &&
+                                    weekItems.isEmpty)
+                                  MascotEmptyState(
+                                    assetPath:
+                                        'assets/images/empty_notifications.gif',
+                                    fallbackIcon:
+                                        Icons.notifications_none_rounded,
+                                    title: AppLocalizations.t(
+                                      'notifications_empty_title',
+                                    ),
+                                    subtitle: AppLocalizations.t(
+                                      'notifications_empty_subtitle',
+                                    ),
+                                  ),
 
                                 const SizedBox(height: 12),
 

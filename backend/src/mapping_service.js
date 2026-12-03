@@ -2,68 +2,36 @@
 
 const fs = require('fs');
 const path = require('path');
-const { isValidAnilistId, getBridgeByAnilistId } = require('./id_bridge');
+
 const { searchAnimeVostRelease } = require('./animevost');
-const { searchDreamCastRelease } = require('./dreamcast');
 const { findAllAnimeShow } = require('./allanime');
+const { resolveRussianTitle } = require('./sources/helpers');
+const { fetchShowMeta } = require('./artwork');
+const {
+  fetchAniListMediaById,
+  resolveTmdbIdForAniListItem,
+} = require('./anilist_meta_service');
 
 const MAPPING_FILE_PATH = path.join(__dirname, '..', 'data', 'anime_mapping.json');
-const NEGATIVE_TTL_MS = 2 * 60 * 1000; // 2-minute transient RAM cooldown; NEVER persisted forever
+const PLAYBACK_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes RAM cache
+const NEGATIVE_TTL_MS = 15 * 60 * 1000; // Max 15 minutes in RAM (never persisted to disk as "none")
 
-let mappingStore = null;
-let writeQueue = Promise.resolve();
+const ANILIBRIA_V1_BASES = [
+  'https://aniliberty.top/api/v1',
+  'https://anilibria.top/api/v1',
+];
+const ANILIBRIA_V3_BASE = 'https://api.anilibria.tv/v3';
+
+const playbackRamCache = new Map();
 const inFlightResolutions = new Map();
 const negativeLookupRam = new Map();
 
-function ensureLoaded() {
-  if (mappingStore !== null) return mappingStore;
-  let cleanedStaleNone = false;
-  try {
-    if (fs.existsSync(MAPPING_FILE_PATH)) {
-      const raw = fs.readFileSync(MAPPING_FILE_PATH, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        // Purge any stale "none" entries so valid anime are never permanently blocked
-        for (const [k, v] of Object.entries(parsed)) {
-          if (!v || v.status === 'none') {
-            delete parsed[k];
-            cleanedStaleNone = true;
-          }
-        }
-        mappingStore = parsed;
-        if (cleanedStaleNone) {
-          saveMappingStoreAsync();
-        }
-        return mappingStore;
-      }
-    }
-  } catch (err) {
-    console.warn('[MappingService] Failed to parse anime_mapping.json:', err.message);
-  }
-  mappingStore = {};
-  return mappingStore;
-}
+let diskMappingStore = null;
+let diskWriteQueue = Promise.resolve();
 
-function saveMappingStoreAsync() {
-  const storeRef = ensureLoaded();
-  const cleanCopy = {};
-  for (const [k, v] of Object.entries(storeRef)) {
-    if (v && v.status !== 'none') {
-      cleanCopy[k] = v;
-    }
-  }
-  const snapshot = JSON.stringify(cleanCopy, null, 2);
-  writeQueue = writeQueue
-    .then(async () => {
-      await fs.promises.mkdir(path.dirname(MAPPING_FILE_PATH), { recursive: true });
-      const tmp = `${MAPPING_FILE_PATH}.tmp`;
-      await fs.promises.writeFile(tmp, `${snapshot}\n`, 'utf8');
-      await fs.promises.rename(tmp, MAPPING_FILE_PATH);
-    })
-    .catch((err) => {
-      console.error('[MappingService] Failed to save anime_mapping.json:', err.message);
-    });
-  return writeQueue;
+function isValidAnilistId(value) {
+  const s = String(value ?? '').trim();
+  return /^[1-9]\d*$/.test(s);
 }
 
 function createTimeoutSignal(ms) {
@@ -74,6 +42,73 @@ function createTimeoutSignal(ms) {
   const t = setTimeout(() => c.abort(), ms);
   if (typeof t.unref === 'function') t.unref();
   return c.signal;
+}
+
+function loadDiskMappings() {
+  if (diskMappingStore) return diskMappingStore;
+  const cleaned = {};
+  let hadStale = false;
+  try {
+    if (fs.existsSync(MAPPING_FILE_PATH)) {
+      const raw = fs.readFileSync(MAPPING_FILE_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [key, entry] of Object.entries(parsed)) {
+          if (!isValidAnilistId(key) || !entry || typeof entry !== 'object') {
+            hadStale = true;
+            continue;
+          }
+          if (entry.status === 'none') {
+            hadStale = true;
+            continue;
+          }
+          const src = entry.sources || {};
+          const hasValidSource = Boolean(
+            src.anilibria?.releaseId ||
+              (Array.isArray(src.anilibria?.releaseIds) &&
+                src.anilibria.releaseIds.length > 0) ||
+              src.anilibria?.alias ||
+              src.animevost?.id ||
+              src.allanime?.showId,
+          );
+          if (!hasValidSource) {
+            hadStale = true;
+            continue;
+          }
+          cleaned[key] = entry;
+        }
+      }
+    }
+  } catch (_) {}
+
+  diskMappingStore = cleaned;
+  if (hadStale) {
+    schedulePersistDiskMappings();
+  }
+  return diskMappingStore;
+}
+
+function schedulePersistDiskMappings() {
+  const snapshot = JSON.stringify(diskMappingStore || {}, null, 2);
+  diskWriteQueue = diskWriteQueue
+    .then(async () => {
+      await fs.promises.mkdir(path.dirname(MAPPING_FILE_PATH), { recursive: true });
+      const tmp = `${MAPPING_FILE_PATH}.tmp`;
+      await fs.promises.writeFile(tmp, `${snapshot}\n`, 'utf8');
+      await fs.promises.rename(tmp, MAPPING_FILE_PATH);
+    })
+    .catch(() => {});
+  return diskWriteQueue;
+}
+
+function saveMappingRecordToDisk(cleanId, record) {
+  if (!isValidAnilistId(cleanId) || !record || record.status === 'none') return;
+  const store = loadDiskMappings();
+  store[cleanId] = {
+    ...record,
+    updatedAt: new Date().toISOString(),
+  };
+  schedulePersistDiskMappings();
 }
 
 function normalizeTitle(v) {
@@ -91,6 +126,8 @@ function cleanAnimeTitleForSearch(raw) {
       /\s*[:\-–—]?\s*(?:\d+(?:st|nd|rd|th)?\s+season|season\s+\d+|part\s+\d+|cour\s+\d+)\b.*$/i,
       '',
     )
+    .replace(/[:\-–—]+/g, ' ')
+    .replace(/\b(?:tv|тв)\b/gi, ' ')
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -194,138 +231,17 @@ async function fetchJsonSafe(url, timeoutMs = 4500, headers = {}) {
 }
 
 /**
- * Returns TMDB ({ type, id, season }) and TVDB (thetvdb_id) mapping for ANY anime
- * via anime_mapping.json + Fribb/Kometa id_bridge.js (preserving season: 0 for OVA/Specials!).
- */
-async function getConfirmedTmdbMapping(anilistId) {
-  if (!isValidAnilistId(anilistId)) return null;
-  const cleanId = String(anilistId).trim();
-  const store = ensureLoaded();
-  const manual = store[cleanId];
-  const bridge = await getBridgeByAnilistId(cleanId);
-
-  const parseSeason = (val) => {
-    if (val === null || val === undefined || val === '') return null;
-    const n = Number(val);
-    return Number.isInteger(n) && n >= 0 ? n : null;
-  };
-
-  if (manual?.tmdb && Number(manual.tmdb.id) > 0) {
-    const mType = manual.tmdb.type === 'movie' ? 'movie' : 'tv';
-    const manualSeason = parseSeason(manual.tmdb.season);
-    const bridgeSeason = parseSeason(bridge?.tmdb?.season);
-    const resolvedSeason =
-      mType === 'movie' ? 1 : manualSeason !== null ? manualSeason : bridgeSeason;
-    return {
-      anilistId: cleanId,
-      tmdb: {
-        type: mType,
-        id: Number(manual.tmdb.id),
-        season: resolvedSeason,
-      },
-      mal: Number(manual.mal || bridge?.malId || 0) || null,
-      tvdbId: Number(manual.tvdb || bridge?.tvdbId || 0) || null,
-      format: manual?.meta?.format || bridge?.type || null,
-    };
-  }
-
-  if (bridge?.tmdb && Number(bridge.tmdb.id) > 0) {
-    const bType = bridge.tmdb.type === 'movie' ? 'movie' : 'tv';
-    return {
-      anilistId: cleanId,
-      tmdb: {
-        type: bType,
-        id: Number(bridge.tmdb.id),
-        season: bType === 'movie' ? 1 : parseSeason(bridge.tmdb.season),
-      },
-      mal: bridge.malId || null,
-      tvdbId: bridge.tvdbId || null,
-      format: bridge.type || null,
-    };
-  }
-
-  if (bridge?.tvdbId || bridge?.malId) {
-    return {
-      anilistId: cleanId,
-      tmdb: null,
-      mal: bridge.malId || null,
-      tvdbId: bridge.tvdbId || null,
-      format: bridge.type || null,
-    };
-  }
-
-  return null;
-}
-
-/**
- * Auto-saves resolved { tmdb: { type, id, season }, tvdb, mal, status: "auto" }
- * into anime_mapping.json without ever overwriting an existing "verified" status or sources.
- */
-async function saveAutoArtworkMapping({ anilistId, tmdb, tvdbId = null, malId = null }) {
-  if (!isValidAnilistId(anilistId) || !tmdb || !Number(tmdb.id)) return;
-  const cleanId = String(anilistId).trim();
-  const store = ensureLoaded();
-  const existing = store[cleanId];
-
-  const normalizedTmdb = {
-    type: tmdb.type === 'movie' ? 'movie' : 'tv',
-    id: Number(tmdb.id),
-    season:
-      tmdb.type === 'movie'
-        ? 1
-        : Number.isInteger(Number(tmdb.season)) && Number(tmdb.season) >= 0
-          ? Number(tmdb.season)
-          : 1,
-  };
-
-  if (existing && typeof existing === 'object') {
-    let changed = false;
-    if (!existing.tmdb || !existing.tmdb.id) {
-      existing.tmdb = normalizedTmdb;
-      changed = true;
-    } else if (
-      existing.status !== 'verified' &&
-      existing.tmdb.season !== normalizedTmdb.season
-    ) {
-      existing.tmdb.season = normalizedTmdb.season;
-      changed = true;
-    }
-    if (!existing.tvdb && tvdbId) {
-      existing.tvdb = Number(tvdbId);
-      changed = true;
-    }
-    if (!existing.mal && malId) {
-      existing.mal = Number(malId);
-      changed = true;
-    }
-    if (changed) {
-      store[cleanId] = existing;
-      await saveMappingStoreAsync();
-    }
-    return;
-  }
-
-  store[cleanId] = {
-    tmdb: normalizedTmdb,
-    tvdb: tvdbId ? Number(tvdbId) : null,
-    mal: malId ? Number(malId) : null,
-    sources: {},
-    status: 'auto',
-  };
-  await saveMappingStoreAsync();
-}
-
-/**
- * AniLibria discovery:
- * - Searches sequentially using englishTitle, romajiTitle, cleaned title, and Shikimori Russian title.
- * - Allows +/- 1 year tolerance.
- * - NEVER rejects a release due to episode count mismatch (ongoing / partially dubbed releases supported).
+ * AniLibria discovery via https://aniliberty.top/api/v1 (primary) +
+ * https://anilibria.top/api/v1 & https://api.anilibria.tv/v3 (fallbacks).
+ * Searches englishTitle, romajiTitle, russianTitle, and cleaned titles with +/-1 year tolerance.
+ * Never rejects valid releases due to partial episode counts.
  */
 async function discoverAniLibriaRelease({
-  malId,
   englishTitle = '',
   romajiTitle = '',
+  russianTitle = '',
   title = '',
+  synonyms = [],
   year = null,
   format = null,
 }) {
@@ -343,85 +259,115 @@ async function discoverAniLibriaRelease({
 
   pushQ(englishTitle);
   pushQ(romajiTitle);
+  pushQ(russianTitle);
   pushQ(title);
   pushQ(cleanAnimeTitleForSearch(englishTitle));
   pushQ(cleanAnimeTitleForSearch(romajiTitle));
-  pushQ(cleanAnimeTitleForSearch(title));
-
-  if (malId && Number(malId) > 0) {
-    const shiki = await fetchJsonSafe(`https://shikimori.one/api/animes/${Number(malId)}`, 3500);
-    if (shiki?.russian) {
-      pushQ(shiki.russian);
-      pushQ(cleanAnimeTitleForSearch(shiki.russian));
-    }
-    if (shiki?.name) pushQ(shiki.name);
+  pushQ(cleanAnimeTitleForSearch(russianTitle));
+  for (const syn of Array.isArray(synonyms) ? synonyms.slice(0, 2) : []) {
+    pushQ(syn);
   }
 
   const allCandidates = [];
   const seenIds = new Set();
 
-  // Sequential check in order: englishTitle -> romajiTitle -> cleaned title -> Russian title
-  for (const q of orderedQueries.slice(0, 5)) {
-    const data = await fetchJsonSafe(
-      `https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(q)}`,
-      4500,
-    );
-    const list = Array.isArray(data) ? data : Array.isArray(data?.value) ? data.value : [];
-    for (const item of list) {
-      if (!item || !item.id || seenIds.has(item.id) || isLibriaBlocked(item)) continue;
-      seenIds.add(item.id);
-      allCandidates.push(item);
-    }
-
-    // Immediate match if exact MAL ID + compatible format/year is already found
-    if (malId && Number(malId) > 0) {
-      const exactMal = allCandidates.find((item) => {
-        const candMal = Number(item?.mal?.id || item?.shikimori?.id || 0);
-        if (candMal !== Number(malId)) return false;
-        if (!isFormatCompatible(format, item?.type?.value || '')) return false;
-        if (year && item.year && Math.abs(Number(year) - Number(item.year)) > 1) return false;
-        return true;
-      });
-      if (exactMal) {
-        return {
-          releaseId: Number(exactMal.id),
-          alias: exactMal.alias ? String(exactMal.alias) : null,
-          episodeOffset: 0,
-          year: exactMal.year ? Number(exactMal.year) : null,
-          matchedBy: 'mal_id',
-        };
+  // 1. Primary: AniLiberty v1 (with fallback to anilibria.top v1)
+  for (const base of ANILIBRIA_V1_BASES) {
+    let baseResponded = false;
+    for (const q of orderedQueries.slice(0, 5)) {
+      const data = await fetchJsonSafe(
+        `${base}/app/search/releases?query=${encodeURIComponent(q)}`,
+        4500,
+      );
+      if (data !== null) baseResponded = true;
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.data)
+          ? data.data
+          : Array.isArray(data?.value)
+            ? data.value
+            : [];
+      for (const item of list) {
+        if (!item || !item.id || seenIds.has(item.id) || isLibriaBlocked(item)) continue;
+        seenIds.add(item.id);
+        allCandidates.push({
+          id: Number(item.id),
+          alias: item.alias ? String(item.alias) : null,
+          year: item.year ? Number(item.year) : null,
+          type: item?.type?.value || '',
+          titles: [
+            item?.name?.english,
+            item?.name?.alternative,
+            item?.name?.main,
+            cleanAnimeTitleForSearch(item?.name?.english || ''),
+            cleanAnimeTitleForSearch(item?.name?.main || ''),
+          ].filter(Boolean),
+        });
       }
+    }
+    if (baseResponded && allCandidates.length > 0) break;
+  }
+
+  // 2. Fallback: legacy api.anilibria.tv/v3/title/search
+  if (allCandidates.length === 0) {
+    for (const q of orderedQueries.slice(0, 3)) {
+      const v3 = await fetchJsonSafe(
+        `${ANILIBRIA_V3_BASE}/title/search?search=${encodeURIComponent(q)}&limit=10`,
+        4500,
+      );
+      const list = Array.isArray(v3?.list) ? v3.list : [];
+      for (const item of list) {
+        if (!item || !item.id || seenIds.has(item.id) || isLibriaBlocked(item)) continue;
+        seenIds.add(item.id);
+        allCandidates.push({
+          id: Number(item.id),
+          alias: item.code ? String(item.code) : null,
+          year: Number(item?.season?.year || 0) || null,
+          type: item?.type?.string || item?.type?.full_string || '',
+          titles: [
+            item?.names?.en,
+            item?.names?.ru,
+            item?.names?.alternative,
+            cleanAnimeTitleForSearch(item?.names?.en || ''),
+            cleanAnimeTitleForSearch(item?.names?.ru || ''),
+          ].filter(Boolean),
+        });
+      }
+      if (allCandidates.length > 0) break;
     }
   }
 
   if (allCandidates.length === 0) return null;
 
-  // Score by title similarity + format + (+/- 1 year) — NO episode count rejection!
+  const parsedYear = Number(year || 0) > 1900 ? Number(year) : null;
+  const matchedArcs = [];
   let best = null;
   let bestScore = 0;
+
   for (const item of allCandidates) {
-    const candMal = Number(item?.mal?.id || item?.shikimori?.id || 0);
-    if (malId && candMal > 0 && candMal !== Number(malId)) {
+    if (!isFormatCompatible(format, item.type)) continue;
+
+    const sim = scoreStrictTitleSimilarity(item.titles, orderedQueries);
+    if (sim < 0.72) continue;
+
+    // Allow multi-year arcs starting at or after target year (do NOT reject arcs across adjacent years!)
+    if (parsedYear && item.year && item.year < parsedYear - 1) {
       continue;
     }
-    if (!isFormatCompatible(format, item?.type?.value || '')) continue;
-
-    if (year && item.year && Math.abs(Number(year) - Number(item.year)) > 1) {
-      continue;
-    }
-
-    const candTitles = [
-      item?.name?.english,
-      item?.name?.alternative,
-      item?.name?.main,
-      cleanAnimeTitleForSearch(item?.name?.english || ''),
-      cleanAnimeTitleForSearch(item?.name?.main || ''),
-    ].filter(Boolean);
-    const sim = scoreStrictTitleSimilarity(candTitles, orderedQueries);
-    if (sim < 0.78) continue;
 
     let totalScore = sim;
-    if (year && item.year && Number(year) === Number(item.year)) totalScore += 0.12;
+    if (parsedYear && item.year && parsedYear === item.year) totalScore += 0.12;
+
+    const joinedTitles = item.titles.join(' ').toLowerCase();
+    const rangeMatch = joinedTitles.match(/[\[(]\s*(\d+)\s*[-–—]\s*\d+\s*[\])]/);
+    const rangeStart = rangeMatch ? Number(rangeMatch[1]) : 0;
+
+    matchedArcs.push({
+      ...item,
+      rangeStart,
+      score: totalScore,
+    });
+
     if (totalScore > bestScore) {
       bestScore = totalScore;
       best = item;
@@ -429,26 +375,38 @@ async function discoverAniLibriaRelease({
   }
 
   if (!best) return null;
+
+  matchedArcs.sort((a, b) => {
+    if (a.rangeStart !== b.rangeStart && (a.rangeStart > 0 || b.rangeStart > 0)) {
+      if (a.rangeStart > 0 && b.rangeStart > 0) return a.rangeStart - b.rangeStart;
+      return a.rangeStart > 0 ? -1 : 1;
+    }
+    if (a.year && b.year && a.year !== b.year) return a.year - b.year;
+    return a.id - b.id;
+  });
+
+  const releaseIds = Array.from(new Set(matchedArcs.map((m) => Number(m.id)).filter((n) => n > 0)));
+  const primary = matchedArcs[0] || best;
+
   return {
-    releaseId: Number(best.id),
-    alias: best.alias ? String(best.alias) : null,
+    releaseId: Number(primary.id),
+    releaseIds,
+    alias: primary.alias ? String(primary.alias) : null,
     episodeOffset: 0,
-    year: best.year ? Number(best.year) : null,
-    matchedBy: 'title_year',
+    year: primary.year ? Number(primary.year) : null,
   };
 }
 
 /**
- * Resolves (or enriches) the mapping record for an integer anilistId across:
- * - AniLibria
- * - AnimeVost
- * - AllAnime (sub & dub)
- * Never caches "none" permanently.
+ * Resolves voiceover mappings (AniLibria, AnimeVost, AllAnime) for an AniList ID,
+ * persisting valid mappings in backend/data/anime_mapping.json.
  */
 async function resolvePlaybackMapping({
   anilistId,
+  seasonNumber = 1,
   englishTitle = '',
   romajiTitle = '',
+  russianTitle = '',
   title = '',
   titles = [],
   year = null,
@@ -460,167 +418,156 @@ async function resolvePlaybackMapping({
   }
 
   const cleanId = String(anilistId).trim();
-  const store = ensureLoaded();
-  const existing = store[cleanId];
+  const sNum = Math.max(1, Number(seasonNumber) || 1);
+  const cacheKey = `${cleanId}:s${sNum}`;
 
-  const effEnglish = String(englishTitle || titles[0] || '').trim();
-  const effRomaji = String(romajiTitle || titles[2] || '').trim();
-  const effTitle = String(title || titles[1] || effEnglish || effRomaji).trim();
-  const parsedYear = Number(year || 0) > 1900 ? Number(year) : null;
-
-  // If existing verified/auto mapping already has animevost, dreamcast & allanime slots checked, return fast
-  if (
-    existing &&
-    !forceRefresh &&
-    (existing.status === 'verified' || existing.status === 'auto') &&
-    existing.sources?.animevost !== undefined &&
-    existing.sources?.dreamcast !== undefined &&
-    existing.sources?.allanime !== undefined
-  ) {
-    return existing;
-  }
-
-  if (!existing && !forceRefresh) {
-    const negExpiresAt = negativeLookupRam.get(cleanId);
+  if (!forceRefresh) {
+    const cached = playbackRamCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.record;
+    }
+    if (sNum === 1) {
+      const diskStore = loadDiskMappings();
+      const diskHit = diskStore[cleanId];
+      if (diskHit && diskHit.status !== 'none') {
+        const hasAllPrimary = Boolean(
+          (diskHit.sources?.anilibria?.releaseId || diskHit.sources?.anilibria?.alias) ||
+            diskHit.sources?.animevost?.id ||
+            diskHit.sources?.allanime?.showId,
+        );
+        if (hasAllPrimary) {
+          playbackRamCache.set(cacheKey, {
+            record: diskHit,
+            expiresAt: Date.now() + PLAYBACK_CACHE_TTL_MS,
+          });
+          return diskHit;
+        }
+      }
+    }
+    const negExpiresAt = negativeLookupRam.get(cacheKey);
     if (negExpiresAt && Date.now() < negExpiresAt) {
       return { status: 'none', sources: {} };
     }
   }
 
-  if (inFlightResolutions.has(cleanId)) {
-    return inFlightResolutions.get(cleanId);
+  if (inFlightResolutions.has(cacheKey)) {
+    return inFlightResolutions.get(cacheKey);
   }
 
   const work = (async () => {
-    const bridge = await getBridgeByAnilistId(cleanId);
-    const malId = existing?.mal || bridge?.malId || null;
-    const tmdbObj = existing?.tmdb || bridge?.tmdb || null;
-    const effectiveFormat = format || existing?.meta?.format || bridge?.type || null;
+    // 1. Resolve canonical AniList metadata first (primary key is anilistId)
+    const anilistMeta = await fetchAniListMediaById(Number(cleanId)).catch(() => null);
 
-    const needLibria = !existing || existing.sources?.anilibria === undefined;
-    const needVost = !existing || existing.sources?.animevost === undefined;
-    const needDreamCast = !existing || existing.sources?.dreamcast === undefined;
-    const needAllAnime = !existing || existing.sources?.allanime === undefined;
-
-    const [libriaHit, vostHit, dreamCastHit, allAnimeHit] = await Promise.all([
-      needLibria
-        ? discoverAniLibriaRelease({
-            malId,
-            englishTitle: effEnglish,
-            romajiTitle: effRomaji,
-            title: effTitle,
-            year: parsedYear,
-            format: effectiveFormat,
-          })
-        : Promise.resolve(null),
-      needVost
-        ? searchAnimeVostRelease({
-            englishTitle: effEnglish,
-            romajiTitle: effRomaji,
-            title: effTitle,
-            malId,
-            year: parsedYear,
-            format: effectiveFormat,
-          })
-        : Promise.resolve(null),
-      needDreamCast
-        ? searchDreamCastRelease({
-            englishTitle: effEnglish,
-            romajiTitle: effRomaji,
-            title: effTitle,
-            malId,
-            year: parsedYear,
-            format: effectiveFormat,
-          })
-        : Promise.resolve(null),
-      needAllAnime
-        ? findAllAnimeShow({
-            anilistId: cleanId,
-            malId,
-            englishTitle: effEnglish,
-            romajiTitle: effRomaji,
-            title: effTitle,
-            year: parsedYear,
-            format: effectiveFormat,
-          })
-        : Promise.resolve(null),
-    ]);
-
-    if (existing && (existing.status === 'verified' || existing.status === 'auto')) {
-      existing.sources = {
-        anilibria: existing.sources?.anilibria || {
-          releaseId: libriaHit?.releaseId ?? null,
-          alias: libriaHit?.alias ?? null,
-          episodeOffset: 0,
-        },
-        animevost:
-          existing.sources?.animevost !== undefined
-            ? existing.sources.animevost
-            : { id: vostHit?.id ?? null, episodeOffset: 0 },
-        dreamcast:
-          existing.sources?.dreamcast !== undefined
-            ? existing.sources.dreamcast
-            : {
-                id: dreamCastHit?.id ?? null,
-                url: dreamCastHit?.url ?? null,
-                episodeOffset: 0,
-              },
-        allanime:
-          existing.sources?.allanime !== undefined
-            ? existing.sources.allanime
-            : { showId: allAnimeHit?.showId ?? null, episodeOffset: 0 },
-        external: existing.sources?.external || {
-          subId: null,
-          dubId: null,
-          episodeOffset: 0,
-        },
-      };
-      store[cleanId] = existing;
-      await saveMappingStoreAsync();
-      return existing;
+    // 2. Optionally fetch Russian title from TMDB (non-blocking if unavailable)
+    let tmdbTitleRu = '';
+    let resolvedTmdb = null;
+    if (!russianTitle && anilistMeta) {
+      try {
+        resolvedTmdb = await resolveTmdbIdForAniListItem(anilistMeta);
+        if (resolvedTmdb?.tmdbId) {
+          const tmdbMeta = await fetchShowMeta({
+            tmdbId: resolvedTmdb.tmdbId,
+            mediaType: resolvedTmdb.mediaType || (anilistMeta.format === 'MOVIE' ? 'movie' : 'tv'),
+            skipFanart: true,
+          });
+          tmdbTitleRu = String(tmdbMeta?.titleRu || '').trim();
+        }
+      } catch (_) {}
     }
+
+    const baseEn = String(
+      englishTitle ||
+        anilistMeta?.titleEnglish ||
+        titles[0] ||
+        title ||
+        anilistMeta?.titleRomaji ||
+        '',
+    ).trim();
+    const baseRom = String(
+      romajiTitle ||
+        anilistMeta?.titleRomaji ||
+        titles[2] ||
+        baseEn,
+    ).trim();
+    const synonyms = Array.isArray(anilistMeta?.synonyms) ? anilistMeta.synonyms : [];
+    const malId = Number(anilistMeta?.idMal || 0) || null;
+    const shikimoriRu = !russianTitle && !tmdbTitleRu && malId
+      ? await resolveRussianTitle({ malId, synonyms }).catch(() => '')
+      : '';
+    const baseRu = String(russianTitle || shikimoriRu || tmdbTitleRu || '').trim();
+
+    const seasonSuffixEn = sNum > 1 && baseEn ? `${baseEn} Season ${sNum}` : baseEn;
+    const seasonSuffixRu = sNum > 1 && baseRu ? `${baseRu} ${sNum} сезон` : baseRu;
+    const effYear =
+      Number(year || 0) ||
+      Number(anilistMeta?.seasonYearNum || anilistMeta?.seasonYear || 0) ||
+      null;
+    const effFormat = String(format || anilistMeta?.format || 'TV').trim().toUpperCase();
+
+    const [libriaHit, vostHit, allAnimeHit] = await Promise.all([
+      discoverAniLibriaRelease({
+        englishTitle: seasonSuffixEn,
+        romajiTitle: baseRom,
+        russianTitle: seasonSuffixRu,
+        title: baseEn,
+        synonyms,
+        year: effYear,
+        format: effFormat,
+      }),
+      searchAnimeVostRelease({
+        englishTitle: seasonSuffixEn,
+        romajiTitle: baseRom,
+        russianTitle: seasonSuffixRu,
+        title: baseEn,
+        year: effYear,
+        format: effFormat,
+      }),
+      findAllAnimeShow({
+        anilistId: cleanId,
+        malId,
+        englishTitle: seasonSuffixEn,
+        romajiTitle: baseRom,
+        title: baseEn,
+        year: effYear,
+        format: effFormat,
+      }),
+    ]);
 
     const hasAnySource = Boolean(
       libriaHit?.releaseId ||
         libriaHit?.alias ||
         vostHit?.id ||
-        dreamCastHit?.id ||
         allAnimeHit?.showId,
     );
 
     if (!hasAnySource) {
-      // Short RAM-only negative cache (2 min) — NEVER write "none" into anime_mapping.json!
-      negativeLookupRam.set(cleanId, Date.now() + NEGATIVE_TTL_MS);
-      return {
-        tmdb: tmdbObj,
-        mal: malId,
-        sources: {
-          anilibria: { releaseId: null, alias: null, episodeOffset: 0 },
-          animevost: { id: null, episodeOffset: 0 },
-          dreamcast: { id: null, url: null, episodeOffset: 0 },
-          allanime: { showId: null, episodeOffset: 0 },
-          external: { subId: null, dubId: null, episodeOffset: 0 },
-        },
-        status: 'none',
-      };
+      negativeLookupRam.set(cacheKey, Date.now() + NEGATIVE_TTL_MS);
+      return { status: 'none', sources: {} };
     }
 
     const record = {
-      tmdb: tmdbObj,
+      anilistId: Number(cleanId),
       mal: malId,
+      tmdb: resolvedTmdb?.tmdbId
+        ? {
+            type: resolvedTmdb.mediaType || (effFormat === 'MOVIE' ? 'movie' : 'tv'),
+            id: Number(resolvedTmdb.tmdbId),
+            season: sNum,
+          }
+        : null,
       sources: {
         anilibria: {
           releaseId: libriaHit?.releaseId ?? null,
+          releaseIds: Array.isArray(libriaHit?.releaseIds)
+            ? libriaHit.releaseIds
+            : libriaHit?.releaseId
+              ? [Number(libriaHit.releaseId)]
+              : [],
           alias: libriaHit?.alias ?? null,
           episodeOffset: 0,
         },
         animevost: {
           id: vostHit?.id ?? null,
-          episodeOffset: 0,
-        },
-        dreamcast: {
-          id: dreamCastHit?.id ?? null,
-          url: dreamCastHit?.url ?? null,
           episodeOffset: 0,
         },
         allanime: {
@@ -634,115 +581,153 @@ async function resolvePlaybackMapping({
         },
       },
       meta: {
-        year:
-          libriaHit?.year ||
-          vostHit?.year ||
-          dreamCastHit?.year ||
-          allAnimeHit?.year ||
-          parsedYear ||
-          null,
-        format: effectiveFormat || null,
+        englishTitle: baseEn,
+        romajiTitle: baseRom,
+        russianTitle: baseRu || null,
+        year: effYear,
+        format: effFormat,
       },
       status: 'auto',
     };
 
-    store[cleanId] = record;
-    negativeLookupRam.delete(cleanId);
-    await saveMappingStoreAsync();
+    playbackRamCache.set(cacheKey, {
+      record,
+      expiresAt: Date.now() + PLAYBACK_CACHE_TTL_MS,
+    });
+    if (sNum === 1) {
+      saveMappingRecordToDisk(cleanId, record);
+    }
     return record;
   })();
 
-  inFlightResolutions.set(cleanId, work);
+  inFlightResolutions.set(cacheKey, work);
   try {
     return await work;
   } finally {
-    inFlightResolutions.delete(cleanId);
+    inFlightResolutions.delete(cacheKey);
   }
 }
 
-/**
- * Playback check:
- * - verified -> allowed directly
- * - auto -> allowed if year is within +/- 1 (NEVER rejected for episode count differences!)
- * - none -> unavailable
- */
-function evaluateStrictPlayback(mapping, { year = null } = {}) {
-  if (!mapping || typeof mapping !== 'object') {
+function evaluateStrictPlayback(mapping) {
+  if (!mapping || typeof mapping !== 'object' || mapping.status === 'none') {
     return {
       allowed: false,
       status: 'none',
       error: 'Бұл аниме әзірге қолжетімсіз',
     };
   }
-
-  const status = String(mapping.status || 'none').toLowerCase();
-  if (status === 'none') {
-    return {
-      allowed: false,
-      status: 'none',
-      error: 'Бұл аниме әзірге қолжетімсіз',
-    };
-  }
-
   const lib = mapping.sources?.anilibria || {};
   const vost = mapping.sources?.animevost || {};
-  const dc = mapping.sources?.dreamcast || {};
   const all = mapping.sources?.allanime || {};
   const ext = mapping.sources?.external || {};
-  const hasMappedSource = Boolean(
+  const hasAny = Boolean(
     lib.releaseId ||
+      (Array.isArray(lib.releaseIds) && lib.releaseIds.length > 0) ||
       lib.alias ||
       vost.id ||
-      dc.id ||
-      dc.url ||
       all.showId ||
       ext.subId ||
       ext.dubId,
   );
-
-  if (!hasMappedSource) {
+  if (!hasAny) {
     return {
       allowed: false,
       status: 'none',
       error: 'Бұл аниме әзірге қолжетімсіз',
     };
   }
-
-  if (status === 'verified') {
-    return { allowed: true, status: 'verified', error: null };
-  }
-
-  if (status === 'auto') {
-    const reqYear = Number(year || 0);
-    const metaYear = Number(mapping.meta?.year || 0);
-    if (reqYear > 1900 && metaYear > 1900 && Math.abs(reqYear - metaYear) > 1) {
-      return {
-        allowed: false,
-        status: 'none',
-        error: 'Бұл аниме әзірге қолжетімсіз',
-      };
-    }
-    return { allowed: true, status: 'auto', error: null };
-  }
-
-  return {
-    allowed: false,
-    status: 'none',
-    error: 'Бұл аниме әзірге қолжетімсіз',
-  };
+  return { allowed: true, status: mapping.status || 'auto', error: null };
 }
 
-function getMappingSnapshot(anilistId) {
-  if (!isValidAnilistId(anilistId)) return null;
-  const store = ensureLoaded();
-  return store[String(anilistId).trim()] || null;
+function getSavedAniLibriaMapping(anilistId) {
+  const cleanId = String(anilistId || '').trim();
+  if (!isValidAnilistId(cleanId)) return null;
+  const store = loadDiskMappings();
+  const entry = store[cleanId];
+  if (!entry || entry.status === 'none') return null;
+  const lib = entry.sources?.anilibria;
+  if (!lib || typeof lib !== 'object') return null;
+  const releaseIds = Array.isArray(lib.releaseIds)
+    ? lib.releaseIds.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+    : [];
+  const releaseId = Number(lib.releaseId || 0) || releaseIds[0] || null;
+  const alias = lib.alias ? String(lib.alias).trim() : null;
+  if (!releaseId && releaseIds.length === 0 && !alias) return null;
+  return { releaseId, releaseIds, alias };
+}
+
+function persistAniLibriaReleaseIds(
+  anilistId,
+  { releaseIds = [], alias = null, meta = {} } = {},
+) {
+  const cleanId = String(anilistId || '').trim();
+  if (!isValidAnilistId(cleanId)) return;
+  const cleanIds = Array.from(
+    new Set(
+      (Array.isArray(releaseIds) ? releaseIds : [])
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n > 0),
+    ),
+  );
+  if (cleanIds.length === 0) return;
+
+  const store = loadDiskMappings();
+  const existing = store[cleanId] && store[cleanId].status !== 'none'
+    ? store[cleanId]
+    : null;
+  const prevLib = existing?.sources?.anilibria || {};
+  const nextRecord = {
+    anilistId: Number(cleanId),
+    mal: existing?.mal || Number(meta.malId || 0) || null,
+    tmdb: existing?.tmdb || null,
+    sources: {
+      ...(existing?.sources || {}),
+      anilibria: {
+        ...prevLib,
+        releaseId: cleanIds[0],
+        releaseIds: cleanIds,
+        alias: alias || prevLib.alias || null,
+        episodeOffset: Number(prevLib.episodeOffset || 0),
+      },
+      animevost: existing?.sources?.animevost || { id: null, episodeOffset: 0 },
+      allanime: existing?.sources?.allanime || { showId: null, episodeOffset: 0 },
+      external: existing?.sources?.external || {
+        subId: null,
+        dubId: null,
+        episodeOffset: 0,
+      },
+    },
+    meta: {
+      ...(existing?.meta || {}),
+      englishTitle: meta.english || existing?.meta?.englishTitle || '',
+      romajiTitle: meta.romaji || existing?.meta?.romajiTitle || '',
+      russianTitle: meta.russian || existing?.meta?.russianTitle || null,
+      year: meta.year || existing?.meta?.year || null,
+      format: meta.format || existing?.meta?.format || 'TV',
+    },
+    status: existing?.status || 'auto',
+  };
+  saveMappingRecordToDisk(cleanId, nextRecord);
+  playbackRamCache.set(`${cleanId}:s1`, {
+    record: nextRecord,
+    expiresAt: Date.now() + PLAYBACK_CACHE_TTL_MS,
+  });
+}
+
+function clearNoneEntriesFromDisk() {
+  diskMappingStore = null;
+  playbackRamCache.clear();
+  negativeLookupRam.clear();
+  loadDiskMappings();
+  return schedulePersistDiskMappings();
 }
 
 module.exports = {
+  MAPPING_FILE_PATH,
   isValidAnilistId,
-  getConfirmedTmdbMapping,
-  saveAutoArtworkMapping,
   resolvePlaybackMapping,
   evaluateStrictPlayback,
-  getMappingSnapshot,
+  getSavedAniLibriaMapping,
+  persistAniLibriaReleaseIds,
+  clearNoneEntriesFromDisk,
 };

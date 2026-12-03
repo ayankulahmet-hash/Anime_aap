@@ -10,33 +10,103 @@ import '../core/localization/locale_provider.dart';
 import '../data/api_service.dart';
 
 /// ═══════════════════════════════════════════════════════════════════════════
-/// AUTH SERVICE ARCHITECTURE (SMALL AND REPLACEABLE)
+/// AUTH SERVICE ARCHITECTURE (PERSISTENT SESSION ACROSS WEB & NATIVE)
 /// ═══════════════════════════════════════════════════════════════════════════
 
 /// Represents the active user profile in the application.
 class AuthUser {
   const AuthUser({
+    this.id = '',
     required this.username,
     required this.email,
     this.avatarUrl = '',
+    this.language = 'kk',
+    this.favoriteGenres = const <String>[],
+    this.kodikEnabled = false,
+    this.role = 'user',
     this.isLoggedIn = true,
   });
 
+  final String id;
   final String username;
   final String email;
   final String avatarUrl;
+  final String language;
+  final List<String> favoriteGenres;
+  final bool kodikEnabled;
+  final String role;
   final bool isLoggedIn;
 
+  String get name => username;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': username,
+        'username': username,
+        'email': email,
+        'avatarUrl': avatarUrl,
+        'language': language,
+        'favoriteGenres': favoriteGenres,
+        'kodikEnabled': kodikEnabled,
+        'role': role,
+        'isLoggedIn': isLoggedIn,
+      };
+
+  factory AuthUser.fromJson(Map<String, dynamic> json) {
+    final String email = (json['email'] ?? '').toString().trim().toLowerCase();
+    final String rawName =
+        (json['name'] ?? json['username'] ?? '').toString().trim();
+    final String cleanName = rawName.isNotEmpty
+        ? rawName
+        : (email.contains('@') ? email.split('@').first : email);
+    final String avatar =
+        (json['avatarUrl'] ?? json['avatar_url'] ?? '').toString().trim();
+    final String lang =
+        (json['language'] ?? localeNotifier.currentLanguage).toString().trim();
+    final dynamic rawGenres = json['favoriteGenres'] ?? json['favorite_genres'];
+    final List<String> genres = rawGenres is List
+        ? rawGenres
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : const <String>[];
+    final bool kodik =
+        json['kodikEnabled'] == true || json['kodik_enabled'] == true;
+    final String role = (json['role'] ?? 'user').toString().trim();
+
+    return AuthUser(
+      id: (json['id'] ?? '').toString().trim(),
+      username: cleanName,
+      email: email,
+      avatarUrl: avatar,
+      language: lang.isNotEmpty ? lang : 'kk',
+      favoriteGenres: List<String>.unmodifiable(genres),
+      kodikEnabled: kodik,
+      role: role.isNotEmpty ? role : 'user',
+      isLoggedIn: json['isLoggedIn'] != false,
+    );
+  }
+
   AuthUser copyWith({
+    String? id,
     String? username,
     String? email,
     String? avatarUrl,
+    String? language,
+    List<String>? favoriteGenres,
+    bool? kodikEnabled,
+    String? role,
     bool? isLoggedIn,
   }) {
     return AuthUser(
+      id: id ?? this.id,
       username: username ?? this.username,
       email: email ?? this.email,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      language: language ?? this.language,
+      favoriteGenres: favoriteGenres ?? this.favoriteGenres,
+      kodikEnabled: kodikEnabled ?? this.kodikEnabled,
+      role: role ?? this.role,
       isLoggedIn: isLoggedIn ?? this.isLoggedIn,
     );
   }
@@ -46,17 +116,28 @@ class AuthUser {
       identical(this, other) ||
       other is AuthUser &&
           runtimeType == other.runtimeType &&
+          id == other.id &&
           username == other.username &&
           email == other.email &&
           avatarUrl == other.avatarUrl &&
-          isLoggedIn == other.isLoggedIn;
+          language == other.language &&
+          kodikEnabled == other.kodikEnabled &&
+          role == other.role &&
+          isLoggedIn == other.isLoggedIn &&
+          listEquals(favoriteGenres, other.favoriteGenres);
 
   @override
-  int get hashCode =>
-      username.hashCode ^
-      email.hashCode ^
-      avatarUrl.hashCode ^
-      isLoggedIn.hashCode;
+  int get hashCode => Object.hash(
+        id,
+        username,
+        email,
+        avatarUrl,
+        language,
+        Object.hashAll(favoriteGenres),
+        kodikEnabled,
+        role,
+        isLoggedIn,
+      );
 }
 
 /// Domain exception for authentication errors.
@@ -76,15 +157,19 @@ class AuthException implements Exception {
 }
 
 /// Abstract contract for authentication.
-/// Can be cleanly substituted with Firebase Auth, Supabase, or REST API without touching UI.
 abstract class AuthService {
+  static AuthService get instance => authService;
+
   /// Reactive state for current authenticated user profile.
   ValueListenable<AuthUser?> get currentUser;
+
+  /// Synchronous check whether an authenticated user session is currently active.
+  bool get isLoggedIn;
 
   /// Reactive avatar URL (works for both signed-in and guest profiles).
   ValueListenable<String> get avatarUrlNotifier;
 
-  /// Initializes cached session state on app boot.
+  /// Initializes cached session state on app boot (must be awaited before runApp).
   Future<void> init();
 
   /// Whether a local account is currently registered on this device.
@@ -106,33 +191,42 @@ abstract class AuthService {
   /// or [AuthException.wrongCredentials] on email/password mismatch.
   Future<void> login(String email, String password);
 
-  /// Updates/creates the active session from onboarding or external login screens.
+  /// Updates/creates the active persistent session from Email, Register, or Google login screens.
   Future<void> signInWithSession({
     required String username,
     required String email,
     String? avatarUrl,
+    String? id,
+    String? language,
+    List<String>? favoriteGenres,
+    bool? kodikEnabled,
+    String? role,
+    Map<String, dynamic>? serverUser,
   });
 
   /// Updates the user's avatar URL/path and syncs to SharedPreferences & backend.
   Future<void> updateAvatar(String avatarUrl);
 
-  /// Signs out of current account while keeping the account and hash on device.
+  /// Syncs the selected UI language (`kk` / `ru` / `en`) to the server profile when signed in.
+  Future<void> syncLanguagePreference(String langCode);
+
+  /// Signs out of current account and clears `saved_user_session`.
   Future<void> logout();
 
   /// Permanently removes the local account profile, secure hash, and salt.
   Future<void> deleteProfile();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// NOTE: This is a demo-grade local profile system for offline/demo use only.
-// It is NOT a production-ready authentication or real account system.
-// Password is NEVER stored in plain-text and NEVER logged.
-// ─────────────────────────────────────────────────────────────────────────────
 class LocalAuthService implements AuthService {
   LocalAuthService({
     FlutterSecureStorage? secureStorage,
   }) : _secureStorage = secureStorage ?? const FlutterSecureStorage();
 
+  /// Primary persistent session keys (stored in browser localStorage on Web, file on Native).
+  static const String savedUserSessionKey = 'saved_user_session';
+  static const String isLoggedInKey = 'is_logged_in';
+
+  /// Legacy compatibility keys.
   static const String _kUsernameKey = 'demo_auth_username';
   static const String _kEmailKey = 'demo_auth_email';
   static const String _kAvatarUrlKey = 'demo_auth_avatar_url';
@@ -150,58 +244,153 @@ class LocalAuthService implements AuthService {
   ValueListenable<AuthUser?> get currentUser => _currentUserNotifier;
 
   @override
+  bool get isLoggedIn => _currentUserNotifier.value?.isLoggedIn == true;
+
+  @override
   ValueListenable<String> get avatarUrlNotifier => _avatarUrlNotifier;
+
+  Future<void> _persistSession(SharedPreferences prefs, AuthUser user) async {
+    await prefs.setString(savedUserSessionKey, jsonEncode(user.toJson()));
+    await prefs.setBool(isLoggedInKey, true);
+    await prefs.setString(_kUsernameKey, user.username);
+    await prefs.setString(_kEmailKey, user.email);
+    if (user.avatarUrl.isNotEmpty) {
+      await prefs.setString(_kAvatarUrlKey, user.avatarUrl);
+    }
+    await prefs.setBool(_kIsLoggedInKey, true);
+
+    ApiService.setSessionIdentity(email: user.email, id: user.id);
+    ApiService.setUserEmail(user.email);
+    _avatarUrlNotifier.value = user.avatarUrl;
+    _currentUserNotifier.value = user;
+  }
 
   @override
   Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? email = prefs.getString(_kEmailKey);
-      final String? username = prefs.getString(_kUsernameKey);
-      final String avatarUrl = (prefs.getString(_kAvatarUrlKey) ?? '').trim();
-      final bool isLoggedIn = prefs.getBool(_kIsLoggedInKey) ?? false;
+      final String? rawSession = prefs.getString(savedUserSessionKey);
+      final bool persistedLoggedIn = prefs.getBool(isLoggedInKey) ??
+          prefs.getBool(_kIsLoggedInKey) ??
+          false;
 
-      _avatarUrlNotifier.value = avatarUrl;
+      AuthUser? restoredUser;
 
-      if (email != null &&
-          email.isNotEmpty &&
-          username != null &&
-          username.isNotEmpty &&
-          isLoggedIn) {
-        ApiService.setSessionIdentity(email: email);
-        _currentUserNotifier.value = AuthUser(
-          username: username,
-          email: email,
-          avatarUrl: avatarUrl,
-          isLoggedIn: true,
+      // 1. Primary: restore complete JSON profile from `saved_user_session`
+      if (rawSession != null && rawSession.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawSession);
+          if (decoded is Map<String, dynamic>) {
+            final parsed = AuthUser.fromJson(decoded);
+            if (parsed.email.isNotEmpty) {
+              restoredUser = parsed.copyWith(isLoggedIn: true);
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 2. Fallback: migrate legacy demo_auth_* keys seamlessly if present
+      if (restoredUser == null && persistedLoggedIn) {
+        final String? email = prefs.getString(_kEmailKey);
+        final String? username = prefs.getString(_kUsernameKey);
+        final String avatarUrl = (prefs.getString(_kAvatarUrlKey) ?? '').trim();
+        if (email != null &&
+            email.trim().isNotEmpty &&
+            username != null &&
+            username.trim().isNotEmpty) {
+          restoredUser = AuthUser(
+            username: username.trim(),
+            email: email.trim().toLowerCase(),
+            avatarUrl: avatarUrl,
+            language: localeNotifier.currentLanguage,
+            isLoggedIn: true,
+          );
+          await _persistSession(prefs, restoredUser);
+        }
+      }
+
+      if (restoredUser != null &&
+          (persistedLoggedIn || rawSession != null)) {
+        ApiService.setSessionIdentity(
+          email: restoredUser.email,
+          id: restoredUser.id,
         );
-        // Фондық режимде серверден Ban (бұғатталу) күйін тексеру
-        unawaited(_verifyBanStatusOnBoot(email));
+        ApiService.setUserEmail(restoredUser.email);
+        _avatarUrlNotifier.value = restoredUser.avatarUrl;
+        _currentUserNotifier.value = restoredUser;
+
+        // Фондық режимде тек нақты HTTP 403 (isBanned == true) болса ғана шығарады;
+        // желі қатесі / 404 / 500 кезінде сессияны ЕШҚАШАН өшірмейді!
+        unawaited(_verifyBanStatusOnBoot(restoredUser.email));
       } else {
+        final String savedAvatar =
+            (prefs.getString(_kAvatarUrlKey) ?? '').trim();
+        _avatarUrlNotifier.value = savedAvatar;
         ApiService.setSessionIdentity(email: null, id: null);
+        ApiService.setUserEmail(null);
         _currentUserNotifier.value = null;
       }
     } catch (_) {
-      _currentUserNotifier.value = null;
+      // Never crash app boot on storage read issue
     }
   }
 
   Future<void> _verifyBanStatusOnBoot(String email) async {
-    final res = await ApiService.checkAuthStatus(email: email);
-    if (res.isBanned) {
-      await logout();
+    try {
+      final res = await ApiService.checkAuthStatus(email: email);
+      // Тек сервер нақты HTTP 403 және isBanned == true қайтарғанда ғана шығарамыз
+      if (res.statusCode == 403 && res.isBanned) {
+        await logout();
+        return;
+      }
+      // Егер серверден жаңартылған профиль келсе, локалды сессияны үнсіз жаңартамыз
+      final existing = _currentUserNotifier.value;
+      final serverUser = res.user;
+      if (existing != null &&
+          res.success &&
+          !res.offline &&
+          serverUser != null) {
+        final parsed = AuthUser.fromJson(serverUser);
+        if (parsed.email == existing.email) {
+          final merged = existing.copyWith(
+            id: parsed.id.isNotEmpty ? parsed.id : existing.id,
+            username:
+                parsed.username.isNotEmpty ? parsed.username : existing.username,
+            avatarUrl: parsed.avatarUrl.isNotEmpty
+                ? parsed.avatarUrl
+                : existing.avatarUrl,
+            language:
+                parsed.language.isNotEmpty ? parsed.language : existing.language,
+            favoriteGenres: parsed.favoriteGenres.isNotEmpty
+                ? parsed.favoriteGenres
+                : existing.favoriteGenres,
+            kodikEnabled: parsed.kodikEnabled || existing.kodikEnabled,
+            role: parsed.role.isNotEmpty ? parsed.role : existing.role,
+          );
+          if (merged != existing) {
+            final prefs = await SharedPreferences.getInstance();
+            await _persistSession(prefs, merged);
+          }
+        }
+      }
+    } catch (_) {
+      // Желі/сервер қатесінде локалды сессия сақталады
     }
   }
 
   @override
   Future<bool> hasAccount() async {
     final prefs = await SharedPreferences.getInstance();
+    final String? session = prefs.getString(savedUserSessionKey);
+    if (session != null && session.trim().isNotEmpty) return true;
     final String? email = prefs.getString(_kEmailKey);
     return email != null && email.isNotEmpty;
   }
 
   @override
   Future<String?> getSavedAccountEmail() async {
+    final active = _currentUserNotifier.value?.email;
+    if (active != null && active.isNotEmpty) return active;
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_kEmailKey);
   }
@@ -232,21 +421,20 @@ class LocalAuthService implements AuthService {
     final String hash = _computeSaltedHash(salt, password);
 
     // Write salt and salted hash to secure storage ONLY (never plain text)
-    await _secureStorage.write(key: _kPasswordSaltKey, value: salt);
-    await _secureStorage.write(key: _kPasswordHashKey, value: hash);
+    try {
+      await _secureStorage.write(key: _kPasswordSaltKey, value: salt);
+      await _secureStorage.write(key: _kPasswordHashKey, value: hash);
+    } catch (_) {}
 
-    // Save profile metadata to SharedPreferences
-    await prefs.setString(_kUsernameKey, trimmedUsername);
-    await prefs.setString(_kEmailKey, normalizedEmail);
-    await prefs.setBool(_kIsLoggedInKey, true);
     final String savedAvatar = (prefs.getString(_kAvatarUrlKey) ?? '').trim();
-
-    _currentUserNotifier.value = AuthUser(
+    final user = AuthUser(
       username: trimmedUsername,
       email: normalizedEmail,
       avatarUrl: savedAvatar,
+      language: localeNotifier.currentLanguage,
       isLoggedIn: true,
     );
+    await _persistSession(prefs, user);
   }
 
   @override
@@ -280,21 +468,18 @@ class LocalAuthService implements AuthService {
     final bool hashMatches = _secureEquals(storedHash, computedHash);
 
     if (!emailMatches || !hashMatches) {
-      // ONE generic message; do not reveal whether email or password was wrong
       throw const AuthException(AuthException.wrongCredentials);
     }
 
     final String savedAvatar = (prefs.getString(_kAvatarUrlKey) ?? '').trim();
-    _avatarUrlNotifier.value = savedAvatar;
-
-    await prefs.setBool(_kIsLoggedInKey, true);
-    ApiService.setSessionIdentity(email: savedEmail);
-    _currentUserNotifier.value = AuthUser(
+    final user = AuthUser(
       username: savedUsername,
       email: savedEmail,
       avatarUrl: savedAvatar,
+      language: localeNotifier.currentLanguage,
       isLoggedIn: true,
     );
+    await _persistSession(prefs, user);
   }
 
   @override
@@ -302,34 +487,57 @@ class LocalAuthService implements AuthService {
     required String username,
     required String email,
     String? avatarUrl,
+    String? id,
+    String? language,
+    List<String>? favoriteGenres,
+    bool? kodikEnabled,
+    String? role,
+    Map<String, dynamic>? serverUser,
   }) async {
     final String normalizedEmail = email.trim().toLowerCase();
     if (normalizedEmail.isEmpty) return;
 
+    final AuthUser? parsedServer =
+        serverUser != null ? AuthUser.fromJson(serverUser) : null;
+
     final String cleanUsername = username.trim().isNotEmpty
         ? username.trim()
-        : normalizedEmail.split('@').first;
+        : (parsedServer != null && parsedServer.username.isNotEmpty
+            ? parsedServer.username
+            : normalizedEmail.split('@').first);
 
     final prefs = await SharedPreferences.getInstance();
     final String resolvedAvatar = (avatarUrl ?? '').trim().isNotEmpty
         ? avatarUrl!.trim()
-        : (prefs.getString(_kAvatarUrlKey) ?? '').trim();
+        : (parsedServer != null && parsedServer.avatarUrl.isNotEmpty
+            ? parsedServer.avatarUrl
+            : (prefs.getString(_kAvatarUrlKey) ?? '').trim());
 
-    await prefs.setString(_kUsernameKey, cleanUsername);
-    await prefs.setString(_kEmailKey, normalizedEmail);
-    if (resolvedAvatar.isNotEmpty) {
-      await prefs.setString(_kAvatarUrlKey, resolvedAvatar);
-    }
-    await prefs.setBool(_kIsLoggedInKey, true);
-
-    ApiService.setSessionIdentity(email: normalizedEmail);
-    _avatarUrlNotifier.value = resolvedAvatar;
-    _currentUserNotifier.value = AuthUser(
+    final user = AuthUser(
+      id: (id ?? '').trim().isNotEmpty
+          ? id!.trim()
+          : (parsedServer?.id ?? _currentUserNotifier.value?.id ?? ''),
       username: cleanUsername,
       email: normalizedEmail,
       avatarUrl: resolvedAvatar,
+      language: (language ?? '').trim().isNotEmpty
+          ? language!.trim()
+          : (parsedServer?.language ?? localeNotifier.currentLanguage),
+      favoriteGenres: favoriteGenres ??
+          (parsedServer != null && parsedServer.favoriteGenres.isNotEmpty
+              ? parsedServer.favoriteGenres
+              : (_currentUserNotifier.value?.favoriteGenres ?? const <String>[])),
+      kodikEnabled: kodikEnabled ??
+          parsedServer?.kodikEnabled ??
+          _currentUserNotifier.value?.kodikEnabled ??
+          false,
+      role: (role ?? '').trim().isNotEmpty
+          ? role!.trim()
+          : (parsedServer?.role ?? _currentUserNotifier.value?.role ?? 'user'),
       isLoggedIn: true,
     );
+
+    await _persistSession(prefs, user);
   }
 
   @override
@@ -345,11 +553,12 @@ class LocalAuthService implements AuthService {
 
     final AuthUser? existing = _currentUserNotifier.value;
     if (existing != null) {
-      _currentUserNotifier.value = existing.copyWith(avatarUrl: cleanAvatar);
+      final updated = existing.copyWith(avatarUrl: cleanAvatar);
+      await _persistSession(prefs, updated);
       unawaited(
         ApiService.registerUser(
-          name: existing.username,
-          email: existing.email,
+          name: updated.username,
+          email: updated.email,
           avatarUrl: cleanAvatar,
         ),
       );
@@ -357,25 +566,50 @@ class LocalAuthService implements AuthService {
   }
 
   @override
+  Future<void> syncLanguagePreference(String langCode) async {
+    final AuthUser? existing = _currentUserNotifier.value;
+    if (existing == null || !existing.isLoggedIn) return;
+    final prefs = await SharedPreferences.getInstance();
+    final updated = existing.copyWith(language: langCode);
+    await _persistSession(prefs, updated);
+    unawaited(
+      ApiService.registerUser(
+        name: updated.username,
+        email: updated.email,
+        avatarUrl: updated.avatarUrl,
+        language: langCode,
+      ),
+    );
+  }
+
+  @override
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(savedUserSessionKey);
+    await prefs.setBool(isLoggedInKey, false);
     await prefs.setBool(_kIsLoggedInKey, false);
     ApiService.setSessionIdentity(email: null, id: null);
+    ApiService.setUserEmail(null);
     _currentUserNotifier.value = null;
   }
 
   @override
   Future<void> deleteProfile() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(savedUserSessionKey);
+    await prefs.remove(isLoggedInKey);
     await prefs.remove(_kUsernameKey);
     await prefs.remove(_kEmailKey);
     await prefs.remove(_kAvatarUrlKey);
     await prefs.remove(_kIsLoggedInKey);
 
-    await _secureStorage.delete(key: _kPasswordSaltKey);
-    await _secureStorage.delete(key: _kPasswordHashKey);
+    try {
+      await _secureStorage.delete(key: _kPasswordSaltKey);
+      await _secureStorage.delete(key: _kPasswordHashKey);
+    } catch (_) {}
 
     ApiService.setSessionIdentity(email: null, id: null);
+    ApiService.setUserEmail(null);
     _avatarUrlNotifier.value = '';
     _currentUserNotifier.value = null;
   }

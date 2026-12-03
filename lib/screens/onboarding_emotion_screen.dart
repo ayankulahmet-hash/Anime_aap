@@ -6,11 +6,25 @@ import 'package:google_fonts/google_fonts.dart';
 import '../core/localization/app_localizations.dart';
 import '../core/theme/app_colors.dart';
 import '../data/api_service.dart';
+import '../services/auth_service.dart';
+import '../utils/platform_layout.dart';
+import '../widgets/arigato_sso_components.dart';
+import 'main_shell.dart';
 import 'onboarding_register_screen.dart';
 
 /// Эмоция және жанр таңдау экраны (Onboarding Step 2/3)
 class OnboardingEmotionScreen extends StatefulWidget {
-  const OnboardingEmotionScreen({super.key});
+  const OnboardingEmotionScreen({
+    super.key,
+    this.pendingName,
+    this.pendingEmail,
+    this.pendingPassword,
+  });
+
+  /// Үлкен экрандағы (`shortestSide >= 600`) тіркелу ағымынан келген деректер
+  final String? pendingName;
+  final String? pendingEmail;
+  final String? pendingPassword;
 
   @override
   State<OnboardingEmotionScreen> createState() =>
@@ -24,6 +38,58 @@ class _OnboardingEmotionScreenState extends State<OnboardingEmotionScreen> {
     'onboarding_chip_samurai',
     'onboarding_chip_isekai',
   };
+  bool _isFinishingRegistration = false;
+
+  static const List<_ChipData> _allWideGenreChips = [
+    _ChipData(
+      icon: Icons.bolt_rounded,
+      labelKey: 'onboarding_chip_action_shonen',
+    ),
+    _ChipData(
+      icon: Icons.sports_martial_arts_rounded,
+      labelKey: 'onboarding_chip_samurai',
+    ),
+    _ChipData(
+      icon: Icons.shield_outlined,
+      labelKey: 'onboarding_chip_superheroes',
+    ),
+    _ChipData(
+      icon: Icons.sports_score_rounded,
+      labelKey: 'onboarding_chip_sports',
+    ),
+    _ChipData(
+      icon: Icons.auto_fix_high_rounded,
+      labelKey: 'onboarding_chip_fantasy',
+    ),
+    _ChipData(
+      icon: Icons.public_rounded,
+      labelKey: 'onboarding_chip_isekai',
+    ),
+    _ChipData(
+      icon: Icons.menu_book_rounded,
+      labelKey: 'onboarding_chip_mythology',
+    ),
+    _ChipData(
+      icon: Icons.hourglass_empty_rounded,
+      labelKey: 'onboarding_chip_time_travel',
+    ),
+    _ChipData(
+      icon: Icons.favorite_border_rounded,
+      labelKey: 'onboarding_chip_romance',
+    ),
+    _ChipData(
+      icon: Icons.psychology_outlined,
+      labelKey: 'onboarding_chip_psych_thriller',
+    ),
+    _ChipData(
+      icon: Icons.search_rounded,
+      labelKey: 'onboarding_chip_detective',
+    ),
+    _ChipData(
+      icon: Icons.sentiment_satisfied_alt_rounded,
+      labelKey: 'onboarding_chip_comedy_slice',
+    ),
+  ];
 
   void _toggle(String genre) {
     setState(() {
@@ -33,6 +99,238 @@ class _OnboardingEmotionScreenState extends State<OnboardingEmotionScreen> {
         _selected.add(genre);
       }
     });
+  }
+
+  Future<void> _finishWideRegistration() async {
+    if (_selected.length < 3 || _isFinishingRegistration) return;
+    final selectedGenres =
+        _selected.map((key) => AppLocalizations.t(key)).toList();
+    await ApiService.saveFavoriteGenres(selectedGenres);
+
+    final String pendingEmail = (widget.pendingEmail ?? '').trim();
+    if (pendingEmail.isEmpty) {
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OnboardingRegisterScreen(
+            selectedGenresCount: _selected.length,
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isFinishingRegistration = true);
+    try {
+      final String resolvedName = (widget.pendingName ?? '').trim().isNotEmpty
+          ? widget.pendingName!.trim()
+          : (pendingEmail.contains('@')
+              ? pendingEmail.split('@').first
+              : 'Arigato Member');
+      final AuthApiResult regRes = await ApiService.registerWithEmail(
+        name: resolvedName,
+        email: pendingEmail,
+        password: widget.pendingPassword ?? '',
+        favoriteGenres: selectedGenres,
+        avatarUrl: authService.avatarUrlNotifier.value,
+      );
+      if (!mounted) return;
+
+      if (regRes.isBanned || (!regRes.success && !regRes.offline)) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                regRes.message.isNotEmpty
+                    ? regRes.message
+                    : AppLocalizations.t('error_load_data'),
+                style: GoogleFonts.lato(color: Colors.white),
+              ),
+              backgroundColor: AppColors.error,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
+
+      await authService.signInWithSession(
+        username: resolvedName,
+        email: pendingEmail,
+        favoriteGenres: selectedGenres,
+        serverUser: regRes.user,
+      );
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.t('register_welcome_toast'),
+              style: GoogleFonts.lato(color: Colors.white),
+            ),
+            backgroundColor: const Color(0xFF141418),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const MainShell()),
+        (route) => false,
+      );
+    } finally {
+      if (mounted) setState(() => _isFinishingRegistration = false);
+    }
+  }
+
+  Widget _buildWideGenreSelectionScaffold(BuildContext context, bool isReady) {
+    final double screenW = MediaQuery.sizeOf(context).width;
+    final int crossAxisCount = screenW >= 780 ? 4 : 3;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const ArigatoSsoBrandHeader(),
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          AppLocalizations.t('onboarding_emotion_title'),
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.montserrat(
+                            color: Colors.white,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          AppLocalizations.t('onboarding_emotion_subtitle'),
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.lato(
+                            color: const Color(0xFFA0A0AA),
+                            fontSize: 14,
+                            height: 1.45,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _allWideGenreChips.length,
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: crossAxisCount,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
+                            childAspectRatio: 1.65,
+                          ),
+                          itemBuilder: (context, index) {
+                            final chip = _allWideGenreChips[index];
+                            final bool selected =
+                                _selected.contains(chip.labelKey);
+                            return MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () => _toggle(chip.labelKey),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 12,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? const Color(0xFF910029)
+                                            .withValues(alpha: 0.22)
+                                        : const Color(0xFF121216),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: selected
+                                          ? const Color(0xFF910029)
+                                          : Colors.white
+                                              .withValues(alpha: 0.12),
+                                      width: selected ? 1.8 : 1.0,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        chip.icon,
+                                        color: selected
+                                            ? const Color(0xFFFF4D79)
+                                            : Colors.white
+                                                .withValues(alpha: 0.78),
+                                        size: 24,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        AppLocalizations.t(chip.labelKey),
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.lato(
+                                          color: Colors.white,
+                                          fontSize: 12.5,
+                                          fontWeight: selected
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                          height: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 28),
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 360),
+                            child: ArigatoSsoPrimaryButton(
+                              label: isReady
+                                  ? AppLocalizations.t(
+                                      'sso_finish_register_upper',
+                                    )
+                                  : AppLocalizations.tp(
+                                      'sso_select_min_genres_upper',
+                                      {'count': '${_selected.length}'},
+                                    ),
+                              enabled: isReady,
+                              isLoading: _isFinishingRegistration,
+                              onTap: _finishWideRegistration,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const ArigatoSsoFooter(),
+          ],
+        ),
+      ),
+    );
   }
 
 
@@ -76,6 +374,10 @@ class _OnboardingEmotionScreenState extends State<OnboardingEmotionScreen> {
   @override
   Widget build(BuildContext context) {
     final isReady = _selected.length >= 3;
+    if (!PlatformLayout.isMobileLayout(context)) {
+      return _buildWideGenreSelectionScaffold(context, isReady);
+    }
+
     final theme = Theme.of(context);
     final colors = AppColors.of(context);
 

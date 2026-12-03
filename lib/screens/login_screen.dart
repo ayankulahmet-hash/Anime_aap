@@ -7,6 +7,8 @@ import '../core/localization/app_localizations.dart';
 import '../core/theme/app_colors.dart';
 import '../data/api_service.dart';
 import '../services/auth_service.dart';
+import '../utils/platform_layout.dart';
+import '../widgets/arigato_sso_components.dart';
 import 'main_shell.dart';
 import 'onboarding_emotion_screen.dart';
 import 'onboarding_register_screen.dart';
@@ -120,7 +122,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   keyboardType: TextInputType.url,
                   style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
                   decoration: InputDecoration(
-                    labelText: 'Avatar URL (міндетті емес)',
+                    labelText: AppLocalizations.t('avatar_url_optional'),
                     hintText: 'https://...',
                     filled: true,
                     fillColor: colors.secondarySurface,
@@ -209,7 +211,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _showErrorSnackBar(
           authRes.message.isNotEmpty
               ? authRes.message
-              : 'Сіздің аккаунтыңыз бұғатталған',
+              : AppLocalizations.t('auth_account_blocked'),
         );
         return;
       }
@@ -228,6 +230,7 @@ class _LoginScreenState extends State<LoginScreen> {
         username: serverName.isNotEmpty ? serverName : username,
         email: email,
         avatarUrl: serverAvatar.isNotEmpty ? serverAvatar : null,
+        serverUser: authRes.user,
       );
       if (!mounted) return;
 
@@ -304,7 +307,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _showErrorSnackBar(
           authRes.message.isNotEmpty
               ? authRes.message
-              : 'Сіздің аккаунтыңыз бұғатталған',
+              : AppLocalizations.t('auth_account_blocked'),
         );
         return;
       }
@@ -327,6 +330,7 @@ class _LoginScreenState extends State<LoginScreen> {
         username: serverName.isNotEmpty ? serverName : resolvedName,
         email: resolvedEmail,
         avatarUrl: serverAvatar.isNotEmpty ? serverAvatar : null,
+        serverUser: authRes.user,
       );
       if (!mounted) return;
 
@@ -358,6 +362,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _navigateToRegister() {
+    if (!PlatformLayout.isMobileLayout(context)) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const OnboardingRegisterScreen()),
+      );
+      return;
+    }
     if (widget.fromWelcome) {
       Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const OnboardingEmotionScreen()),
@@ -373,8 +383,161 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Widget _buildWideSsoLoginScaffold(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const ArigatoSsoBrandHeader(),
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          AppLocalizations.t('auth_title_sign_in'),
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.montserrat(
+                            color: Colors.white,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 36),
+                        ArigatoSsoUnderlineField(
+                          controller: _emailController,
+                          label: AppLocalizations.t('auth_label_email'),
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                        ),
+                        const SizedBox(height: 22),
+                        ArigatoSsoUnderlineField(
+                          controller: _passwordController,
+                          label: AppLocalizations.t('auth_label_password'),
+                          obscureText: _isPasswordObscured,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitLogin(),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () => _isPasswordObscured = !_isPasswordObscured,
+                            ),
+                            splashRadius: 18,
+                            icon: Icon(
+                              _isPasswordObscured
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              color: const Color(0xFF9A9AA4),
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 32),
+                        ArigatoSsoPrimaryButton(
+                          label: AppLocalizations.t('sso_login_upper'),
+                          isLoading: _isSubmitting,
+                          onTap: _submitLogin,
+                        ),
+                        const SizedBox(height: 26),
+                        const ArigatoSsoOrDivider(),
+                        const SizedBox(height: 22),
+                        ArigatoSsoSocialButton(
+                          label: AppLocalizations.t('login_google_btn'),
+                          leading: const ArigatoGoogleGLogo(size: 19),
+                          enabled: !_isSubmitting,
+                          onTap: () => _onSocialLogin('Google'),
+                        ),
+                        const SizedBox(height: 12),
+                        ArigatoSsoSocialButton(
+                          label: AppLocalizations.t('login_apple_btn'),
+                          leading: const Icon(
+                            Icons.apple,
+                            color: Colors.white,
+                            size: 21,
+                          ),
+                          enabled: !_isSubmitting,
+                          onTap: () => _onSocialLogin('Apple'),
+                        ),
+                        const SizedBox(height: 28),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 8,
+                          children: [
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: _onForgotPassword,
+                                child: Text(
+                                  AppLocalizations.t('sso_forgot_upper'),
+                                  style: GoogleFonts.montserrat(
+                                    color: const Color(0xFF910029),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Text(
+                              '|',
+                              style: TextStyle(color: Colors.white24),
+                            ),
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: _navigateToRegister,
+                                child: Text(
+                                  AppLocalizations.t(
+                                    'sso_create_account_upper',
+                                  ),
+                                  style: GoogleFonts.montserrat(
+                                    color: const Color(0xFF910029),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ArigatoSsoFooter(
+              onTermsTap: () =>
+                  _showErrorSnackBar(AppLocalizations.t('welcome_terms_toast')),
+              onPrivacyTap: () => _showErrorSnackBar(
+                AppLocalizations.t('welcome_privacy_toast'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!PlatformLayout.isMobileLayout(context)) {
+      return _buildWideSsoLoginScaffold(context);
+    }
+
     final theme = Theme.of(context);
     final colors = AppColors.of(context);
     return Scaffold(

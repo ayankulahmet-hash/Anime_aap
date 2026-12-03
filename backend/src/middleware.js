@@ -138,7 +138,7 @@ function trackTraffic(req, res, next) {
         Number(db.analytics.monthlyTraffic[monthKey].uniqueUsers || 0),
         monthUsers.size,
       );
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   next();

@@ -63,16 +63,22 @@ function parseAnimeVostEntryTitles(rawTitle) {
   return out;
 }
 
-function isVostFormatCompatible(targetFormat, vostType) {
+function isVostFormatCompatible(targetFormat, vostType, rawTitle = '') {
   const tf = String(targetFormat || '').trim().toUpperCase();
   const vt = String(vostType || '').trim().toLowerCase();
-  if (!tf || !vt) return true;
+  const rt = String(rawTitle || '').replace(/\s*\[[^\]]*\]\s*/g, ' ').trim().toLowerCase();
+  if (!tf) return true;
 
   const targetIsMovie = tf === 'MOVIE';
-  const vostIsMovie = vt.includes('фильм') || vt.includes('movie');
-  if (targetIsMovie !== vostIsMovie) return false;
+  const vostIsMovie = vt.includes('фильм') || vt.includes('movie') || /\(фильм\)|\bmovie\b/i.test(rt);
+  if (vt && targetIsMovie !== vostIsMovie) return false;
 
-  if ((tf === 'TV' || tf === 'TV_SHORT') && (vt.includes('ova') || vt.includes('спэшл'))) {
+  const vostExplicitTv = vt === 'тв' || vt === 'tv' || vt.includes('тв-сериал');
+  const isOvaOrSpecial =
+    vt.includes('ova') ||
+    vt.includes('спэшл') ||
+    (!vostExplicitTv && /\b(?:ova|ова|special|спэшл)\b/iu.test(rt));
+  if ((tf === 'TV' || tf === 'TV_SHORT') && isOvaOrSpecial) {
     return false;
   }
   return true;
@@ -129,33 +135,15 @@ async function postFormJson(url, formParams, timeoutMs = 6000) {
   }
 }
 
-async function fetchShikimoriRussianTitle(malId) {
-  if (!malId || Number(malId) <= 0) return '';
-  try {
-    const res = await fetch(`https://shikimori.one/api/animes/${Number(malId)}`, {
-      signal: createTimeoutSignal(3500),
-      headers: {
-        'User-Agent': 'ArigatoPlayBackend/2.0',
-        Accept: 'application/json',
-      },
-    });
-    if (!res.ok) return '';
-    const json = await res.json();
-    return String(json?.russian || '').trim();
-  } catch (_) {
-    return '';
-  }
-}
-
 /**
- * Searches open AnimeVost REST API using englishTitle, romajiTitle, cleaned title,
- * and (+/- 1 year) matching to return the exact AnimeVost release ID.
+ * Searches open AnimeVost REST API using englishTitle, romajiTitle, russianTitle,
+ * cleaned titles, and (+/- 1 year) matching to return the exact AnimeVost release ID.
  */
 async function searchAnimeVostRelease({
   englishTitle = '',
   romajiTitle = '',
+  russianTitle = '',
   title = '',
-  malId = null,
   year = null,
   format = null,
 }) {
@@ -173,17 +161,11 @@ async function searchAnimeVostRelease({
 
   pushQ(englishTitle);
   pushQ(romajiTitle);
+  pushQ(russianTitle);
   pushQ(title);
   pushQ(cleanBaseTitle(englishTitle));
   pushQ(cleanBaseTitle(romajiTitle));
-
-  if (malId) {
-    const ru = await fetchShikimoriRussianTitle(malId);
-    if (ru) {
-      pushQ(ru);
-      pushQ(cleanBaseTitle(ru));
-    }
-  }
+  pushQ(cleanBaseTitle(russianTitle));
 
   if (queries.length === 0) return null;
 
@@ -216,7 +198,7 @@ async function searchAnimeVostRelease({
   let bestScore = 0;
 
   for (const item of candidates) {
-    if (!isVostFormatCompatible(format, item.type)) continue;
+    if (!isVostFormatCompatible(format, item.type, item.title)) continue;
 
     const itemYear = Number(String(item.year || '').match(/\d{4}/)?.[0] || 0);
     if (parsedYear && itemYear > 1900 && Math.abs(parsedYear - itemYear) > 1) {
@@ -254,7 +236,8 @@ function wrapViaGeneralProxy(proxyBaseUrl, rawUrl) {
   if (!cleanUrl) return '';
   const base = String(proxyBaseUrl || '').replace(/\/+$/, '');
   if (!base) return cleanUrl;
-  return `${base}/api/proxy?url=${encodeURIComponent(cleanUrl)}`;
+  const proxyPath = /\.m3u8(\?|$)/i.test(cleanUrl) ? '/api/proxy/hls' : '/api/proxy';
+  return `${base}${proxyPath}?url=${encodeURIComponent(cleanUrl)}`;
 }
 
 /**

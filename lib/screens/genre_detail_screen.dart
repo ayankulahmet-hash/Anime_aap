@@ -8,13 +8,21 @@ import '../core/theme/app_dimens.dart';
 import '../core/theme/app_theme.dart';
 import '../data/anime_repository.dart';
 import '../models/anime_model.dart';
+import '../utils/platform_layout.dart';
+import '../widgets/arigato_header.dart';
+import '../widgets/category_overlay.dart';
+import '../widgets/popular_card.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
 import 'anime_detail_screen.dart';
+import 'anime_player_screen.dart';
 
-/// Жанр бойынша толық тізім экраны (Genre Detail Screen) —
-/// шексіз айналдыру (infinite scroll) және 2:3 постер торымен.
+/// Жанр бойынша толық тізім экраны (Genre / Category Detail Screen):
+/// - Кең экран (`shortestSide >= 600`): Бірыңғай 70px `ArigatoWebTopNavbar`,
+///   жоғарыда ортада үлкен жанр стикері + жанр атауы + ұраны, астында ірілеу (`maxCrossAxisExtent: 235`)
+///   тік 90° (`BorderRadius.zero`) `PopularCard` торы.
+/// - Мобильді (`shortestSide < 600`): мобильді нұсқа өзгеріссіз сақталады.
 class GenreDetailScreen extends StatefulWidget {
   const GenreDetailScreen({
     super.key,
@@ -22,10 +30,10 @@ class GenreDetailScreen extends StatefulWidget {
     required this.title,
   });
 
-  /// API-ге жіберілетін ағылшынша жанр атауы (мысалы, "Action")
+  /// API-ге жіберілетін ағылшынша жанр атауы (мысалы, "Action", "Sports")
   final String genre;
 
-  /// Экран тақырыбына шығатын қазақша атауы (мысалы, "Экшен")
+  /// Экран тақырыбына шығатын қазақша атауы (мысалы, "Экшен", "Спорт")
   final String title;
 
   @override
@@ -34,6 +42,7 @@ class GenreDetailScreen extends StatefulWidget {
 
 class _GenreDetailScreenState extends State<GenreDetailScreen> {
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<bool> _isScrolledNotifier = ValueNotifier<bool>(false);
 
   final List<AnimeModel> _items = [];
   int _currentPage = 1;
@@ -55,12 +64,17 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
+    _isScrolledNotifier.dispose();
     super.dispose();
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
+    final bool scrolled = position.pixels > 24;
+    if (_isScrolledNotifier.value != scrolled) {
+      _isScrolledNotifier.value = scrolled;
+    }
     if (position.pixels >= position.maxScrollExtent - 320) {
       if (!_isInitialLoading &&
           !_isLoadingMore &&
@@ -80,8 +94,10 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
     });
 
     try {
+      final canonicalGenre =
+          AnimeRepository.normalizeGenreToCanonical(widget.genre);
       final result = await AnimeRepository.fetchAnimeByGenre(
-        widget.genre,
+        canonicalGenre,
         page: 1,
         perPage: 30,
         forceRefresh: forceRefresh,
@@ -114,8 +130,10 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
 
     final int nextPage = _currentPage + 1;
     try {
+      final canonicalGenre =
+          AnimeRepository.normalizeGenreToCanonical(widget.genre);
       final result = await AnimeRepository.fetchAnimeByGenre(
-        widget.genre,
+        canonicalGenre,
         page: nextPage,
         perPage: 30,
       );
@@ -135,6 +153,38 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
     }
   }
 
+  void _openAnimeDetail(AnimeModel anime) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AnimeDetailScreen(
+          anime: anime,
+          id: anime.id,
+          title: anime.displayTitle(),
+          posterUrl: anime.imageUrl,
+          subtitleInfo:
+              '${anime.year} • ${anime.genre} • ${AppLocalizations.formatEpisodes(anime.computedEpisodes)}',
+          rating: anime.rating,
+        ),
+      ),
+    );
+  }
+
+  void _openAnimePlayer(AnimeModel anime) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AnimePlayerScreen(
+          anime: anime,
+          animeTitle: anime.displayTitle(),
+          originalTitle: anime.originalTitle,
+          russianTitle: anime.targetRussianTitle,
+          episodeNumber: 1,
+          episodeTitle: AppLocalizations.tp('episode_item_title', {'num': '1'}),
+          thumbnailUrl: anime.bannerUrl,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
@@ -142,8 +192,13 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
       builder: (context, _, __) {
         final theme = Theme.of(context);
         final colors = AppColors.of(context);
-        final bool isMobile = Responsive.isMobile(context);
+        final bool isMobile = PlatformLayout.isMobileLayout(context);
 
+        if (!isMobile) {
+          return _buildWideCategoryPage(context, colors);
+        }
+
+        // Мобильді нұсқа (shortestSide < 600) — өзгеріссіз сақталған
         Widget bodyContent;
         if (_isInitialLoading) {
           bodyContent = _buildShimmerGrid(colors);
@@ -174,7 +229,7 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final anime = _items[index];
-                        return _buildAnimeGridCard(
+                        return _buildMobileAnimeGridCard(
                           anime: anime,
                           colors: colors,
                           keyIndex: index,
@@ -185,7 +240,7 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
                   ),
                 ),
                 SliverToBoxAdapter(
-                  child: _buildFooter(colors, isMobile),
+                  child: _buildFooter(colors, true),
                 ),
               ],
             ),
@@ -226,24 +281,216 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
               ),
             ),
           ),
-          body: isMobile
-              ? bodyContent
-              : Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: Responsive.contentMaxWidth,
-                    ),
-                    child: bodyContent,
-                  ),
-                ),
+          body: bodyContent,
         );
       },
     );
   }
 
+  /// Кең экранды Категория беті (`shortestSide >= 600`):
+  /// Ортада үлкен жанр стикері + атауы + ұраны, астында ірі (`maxCrossAxisExtent: 235`) тік `0px` постер торы.
+  Widget _buildWideCategoryPage(BuildContext context, AppPalette colors) {
+    final ArigatoGenreInfo genreInfo = ArigatoGenreInfo.resolve(
+      widget.genre,
+      fallbackTitle: widget.title,
+    );
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      body: Stack(
+        children: [
+          RefreshIndicator(
+            color: AppColors.accent,
+            backgroundColor: colors.card,
+            onRefresh: () => _loadInitialPage(forceRefresh: true),
+            child: CustomScrollView(
+              controller: _scrollController,
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              slivers: [
+                // 1. Жоғарғы орталанған жанр стикері + атауы + ұраны
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(48, 110, 48, 36),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: genreInfo.color.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: genreInfo.color.withValues(alpha: 0.65),
+                                  width: 1.4,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color:
+                                        genreInfo.color.withValues(alpha: 0.28),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                genreInfo.icon,
+                                size: 28,
+                                color: genreInfo.color,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Flexible(
+                              child: Text(
+                                genreInfo.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.montserrat(
+                                  color: Colors.white,
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          genreInfo.tagline,
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.lato(
+                            color: const Color(0xFFA0A0A0),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // 2. Ірілеу өлшемді (maxCrossAxisExtent: 235), тік 90° (0px) постерлер торы
+                if (_isInitialLoading)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(48, 0, 48, 48),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 235,
+                        childAspectRatio: 0.56,
+                        crossAxisSpacing: 18,
+                        mainAxisSpacing: 26,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (_, __) => const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: PosterShimmerPlaceholder()),
+                            SizedBox(height: 8),
+                            ShimmerBox(height: 14, width: 130),
+                            SizedBox(height: 5),
+                            ShimmerBox(height: 11, width: 70),
+                          ],
+                        ),
+                        childCount: 12,
+                      ),
+                    ),
+                  )
+                else if (_initialError != null && _items.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildErrorState(colors, _initialError),
+                  )
+                else if (_items.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildEmptyState(colors),
+                  )
+                else ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(48, 0, 48, 24),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 235,
+                        childAspectRatio: 0.56,
+                        crossAxisSpacing: 18,
+                        mainAxisSpacing: 26,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final anime = _items[index];
+                          return PopularCard(
+                            key: ValueKey<String>('genre_${anime.id}_$index'),
+                            anime: anime,
+                            width: double.infinity,
+                            onTap: () => _openAnimeDetail(anime),
+                            onWatchNow: () => _openAnimePlayer(anime),
+                          );
+                        },
+                        childCount: _items.length,
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: _buildFooter(colors, false),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // 3. Бірыңғай 70px мөлдір жоғарғы панель
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _isScrolledNotifier,
+              builder: (context, isScrolled, _) {
+                return ArigatoWebTopNavbar(
+                  activeSection: ArigatoNavSection.categories,
+                  isFrosted: true,
+                  onOpenGenre: (selected) {
+                    if (AnimeRepository.normalizeGenreToCanonical(
+                          selected.apiValue,
+                        ).toLowerCase() ==
+                        AnimeRepository.normalizeGenreToCanonical(
+                          widget.genre,
+                        ).toLowerCase()) {
+                      return;
+                    }
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                        builder: (_) => GenreDetailScreen(
+                          genre: AnimeRepository.normalizeGenreToCanonical(
+                            selected.apiValue,
+                          ),
+                          title: selected.label,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFooter(AppPalette colors, bool isMobile) {
-    final double bottomPad = isMobile ? 48 : 32;
+    final double bottomPad = isMobile ? 48 : 44;
     if (_isLoadingMore) {
       return Padding(
         padding: EdgeInsets.only(top: 12, bottom: bottomPad),
@@ -365,7 +612,7 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
     );
   }
 
-  Widget _buildAnimeGridCard({
+  Widget _buildMobileAnimeGridCard({
     required AnimeModel anime,
     required AppPalette colors,
     required int keyIndex,
@@ -374,21 +621,7 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
       key: ValueKey<String>('${anime.id}_$keyIndex'),
       delay: Duration(milliseconds: (keyIndex % 6) * 28),
       child: PremiumBounceButton(
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => AnimeDetailScreen(
-                anime: anime,
-                id: anime.id,
-                title: anime.displayTitle(),
-                posterUrl: anime.imageUrl,
-                subtitleInfo:
-                    '${anime.year} • ${anime.genre} • ${AppLocalizations.formatEpisodes(anime.computedEpisodes)}',
-                rating: anime.rating,
-              ),
-            ),
-          );
-        },
+        onTap: () => _openAnimeDetail(anime),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -461,7 +694,7 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
                               const Icon(
                                 Icons.star_rounded,
                                 color: AppColors.ratingStar,
-                                size: 13,
+                                size: 12,
                               ),
                               const SizedBox(width: 3),
                               Text(
@@ -470,40 +703,11 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
                                     : 'N/A',
                                 style: GoogleFonts.lato(
                                   color: Colors.white,
-                                  fontSize: 11,
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
                                 ),
                               ),
                             ],
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: 8,
-                        bottom: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.76),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.14),
-                              width: 1,
-                            ),
-                          ),
-                          child: Text(
-                            anime.statusBadge,
-                            style: GoogleFonts.lato(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                            ),
                           ),
                         ),
                       ),
@@ -512,27 +716,15 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               anime.displayTitle(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.lato(
-                color: Theme.of(context).colorScheme.onSurface,
-                fontSize: 14,
+                color: colors.primaryText,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
-                height: 1.25,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              anime.formatLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.lato(
-                color: colors.secondaryText,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
               ),
             ),
           ],
@@ -541,4 +733,3 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
     );
   }
 }
-

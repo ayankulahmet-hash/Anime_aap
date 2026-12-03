@@ -4,13 +4,23 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// SharedPreferences-үйлесімді жергілікті сақтау класы (қосымша пакетсіз,
-/// Android және Desktop ішкі жадында сақталады, тесттерде де жұмыс істейді).
+import '../storage/web_local_storage_stub.dart'
+    if (dart.library.js_interop) '../storage/web_local_storage_web.dart';
+
+/// SharedPreferences-үйлесімді жергілікті сақтау класы (Android/Desktop файлда,
+/// Flutter Web-те браузердің `window.localStorage` жадында сақталады, тесттерде де жұмыс істейді).
 class SharedPreferences {
-  SharedPreferences._(this._data, this._file);
+  SharedPreferences._(
+    this._data,
+    this._file, {
+    bool useWebStorage = false,
+  }) : _useWebStorage = useWebStorage;
+
+  static const String _kWebStorageKey = 'arigato_shared_prefs_v1';
 
   final Map<String, Object?> _data;
   final File? _file;
+  final bool _useWebStorage;
 
   static SharedPreferences? _instance;
   static Map<String, Object>? _mockInitialValues;
@@ -18,7 +28,17 @@ class SharedPreferences {
   @visibleForTesting
   static void setMockInitialValues(Map<String, Object> values) {
     _mockInitialValues = Map<String, Object>.from(values);
-    _instance = SharedPreferences._(Map<String, Object?>.from(values), null);
+    _instance = SharedPreferences._(
+      Map<String, Object?>.from(values),
+      null,
+      useWebStorage: false,
+    );
+  }
+
+  /// Тесттерде қайта іске қосуды (cold restart / browser F5) модельдеу үшін.
+  @visibleForTesting
+  static void resetInstanceForTesting() {
+    _instance = null;
   }
 
   static Future<SharedPreferences> getInstance() async {
@@ -27,7 +47,27 @@ class SharedPreferences {
       _instance = SharedPreferences._(
         Map<String, Object?>.from(_mockInitialValues!),
         null,
+        useWebStorage: false,
       );
+      return _instance!;
+    }
+
+    if (kIsWeb) {
+      Map<String, Object?> loaded = <String, Object?>{};
+      try {
+        final raw = readWebLocalStorage(_kWebStorageKey);
+        if (raw != null && raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            loaded = Map<String, Object?>.from(decoded);
+          }
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[LOCALE] Failed to read web localStorage: $e');
+        }
+      }
+      _instance = SharedPreferences._(loaded, null, useWebStorage: true);
       return _instance!;
     }
 
@@ -83,6 +123,17 @@ class SharedPreferences {
   }
 
   Future<bool> _flush() async {
+    if (_mockInitialValues != null) {
+      final persisted = <String, Object>{};
+      _data.forEach((k, v) {
+        if (v != null) persisted[k] = v;
+      });
+      _mockInitialValues = persisted;
+      return true;
+    }
+    if (_useWebStorage) {
+      return writeWebLocalStorage(_kWebStorageKey, jsonEncode(_data));
+    }
     final file = _file;
     if (file != null) {
       try {
@@ -118,9 +169,11 @@ class SharedPreferences {
           Platform.environment['HOME'];
       if (appData != null && appData.isNotEmpty) {
         final dir = Directory('$appData${Platform.pathSeparator}arigato');
-        return File('${dir.path}${Platform.pathSeparator}arigato_shared_prefs.json');
+        return File(
+            '${dir.path}${Platform.pathSeparator}arigato_shared_prefs.json');
       }
-      return File('${tempDir.path}${Platform.pathSeparator}arigato_shared_prefs.json');
+      return File(
+          '${tempDir.path}${Platform.pathSeparator}arigato_shared_prefs.json');
     } catch (_) {
       return null;
     }

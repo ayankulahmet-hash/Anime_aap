@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
-import '../utils/platform_layout.dart';
 import 'shimmer_skeleton.dart';
 
 /// Желі суреті: жүктелу/қате кезінде қою-сұр (#121212) контейнер мен белгіше көрсетеді.
@@ -11,7 +10,7 @@ class NetworkPoster extends StatelessWidget {
     required this.url,
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
-    this.cacheWidth = 400,
+    this.cacheWidth,
   });
 
   final String url;
@@ -34,27 +33,10 @@ class NetworkPoster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var cleanUrl = url.trim().replaceFirst('http://', 'https://');
-
-    if (cleanUrl.contains('shikimori.one') ||
-        cleanUrl.contains('shikimori.io') ||
-        cleanUrl.contains('shikimori.me')) {
-      if (!cleanUrl.contains('wsrv.nl')) {
-        cleanUrl =
-            'https://wsrv.nl/?url=${Uri.encodeComponent(cleanUrl)}&output=jpg';
-      }
-    }
+    final cleanUrl = url.trim().replaceFirst('http://', 'https://');
 
     if (cleanUrl.isEmpty) {
       return _buildFallbackPlaceholder(context);
-    }
-
-    final bool isMobile = PlatformLayout.isMobileLayout(context);
-    if (isMobile && cleanUrl.contains('image.tmdb.org/t/p/original')) {
-      cleanUrl = cleanUrl.replaceFirst(
-        'image.tmdb.org/t/p/original',
-        'image.tmdb.org/t/p/w1280',
-      );
     }
 
     return Image.network(
@@ -62,7 +44,7 @@ class NetworkPoster extends StatelessWidget {
       fit: fit,
       alignment: alignment,
       cacheWidth: cacheWidth,
-      filterQuality: FilterQuality.medium,
+      filterQuality: FilterQuality.high,
       width: double.infinity,
       height: double.infinity,
       loadingBuilder: (context, child, loadingProgress) {
@@ -71,12 +53,13 @@ class NetworkPoster extends StatelessWidget {
       },
       errorBuilder: (context, error, stackTrace) {
         final proxyUrl =
-            'https://wsrv.nl/?url=${Uri.encodeComponent(cleanUrl)}&w=600&output=jpg';
+            'https://wsrv.nl/?url=${Uri.encodeComponent(cleanUrl)}&w=780&output=jpg';
         return Image.network(
           proxyUrl,
           fit: fit,
           alignment: alignment,
           cacheWidth: cacheWidth,
+          filterQuality: FilterQuality.high,
           width: double.infinity,
           height: double.infinity,
           errorBuilder: (_, __, ___) => _buildFallbackPlaceholder(context),

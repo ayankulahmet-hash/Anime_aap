@@ -47,8 +47,18 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Environment variables
+# Environment variables & secrets
 .env
 **/.env
 backend/.env
+
+# Node.js / Build / Android / Logs
+node_modules/
+**/node_modules/
+build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+flutter_*.log
+
 

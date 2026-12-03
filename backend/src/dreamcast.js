@@ -86,24 +86,6 @@ function scoreTitles(candTitles, targetTitles) {
   return best;
 }
 
-async function fetchShikimoriRussianTitle(malId) {
-  if (!malId || Number(malId) <= 0) return '';
-  try {
-    const res = await fetch(`https://shikimori.one/api/animes/${Number(malId)}`, {
-      signal: createTimeoutSignal(3500),
-      headers: {
-        'User-Agent': 'ArigatoPlayBackend/2.0',
-        Accept: 'application/json',
-      },
-    });
-    if (!res.ok) return '';
-    const json = await res.json();
-    return String(json?.russian || '').trim();
-  } catch (_) {
-    return '';
-  }
-}
-
 async function searchDreamersCastApi(query) {
   try {
     const res = await fetch(`${DREAMCAST_BASE}/`, {
@@ -129,14 +111,14 @@ async function searchDreamersCastApi(query) {
 }
 
 /**
- * Searches Dream Cast (dreamerscast.com) by englishTitle, romajiTitle, cleaned title,
- * and Shikimori Russian title with +/- 1 year tolerance.
+ * Searches Dream Cast (dreamerscast.com) by englishTitle, romajiTitle, russianTitle,
+ * and cleaned titles with +/- 1 year tolerance.
  */
 async function searchDreamCastRelease({
   englishTitle = '',
   romajiTitle = '',
+  russianTitle = '',
   title = '',
-  malId = null,
   year = null,
   format = null,
 }) {
@@ -154,17 +136,11 @@ async function searchDreamCastRelease({
 
   pushQ(romajiTitle);
   pushQ(englishTitle);
+  pushQ(russianTitle);
   pushQ(title);
   pushQ(cleanBaseTitle(romajiTitle));
   pushQ(cleanBaseTitle(englishTitle));
-
-  if (malId) {
-    const ru = await fetchShikimoriRussianTitle(malId);
-    if (ru) {
-      pushQ(ru);
-      pushQ(cleanBaseTitle(ru));
-    }
-  }
+  pushQ(cleanBaseTitle(russianTitle));
 
   if (queries.length === 0) return null;
 

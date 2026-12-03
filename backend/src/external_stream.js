@@ -1007,7 +1007,8 @@ async function proxyMediaRequest(req, res, proxyPath = '/api/proxy/hls') {
     const origin = buildOriginFromReferer(safeReferer);
     if (origin) upstreamHeaders.Origin = origin;
   }
-  if (req.headers.range) {
+  const isLikelyPlaylistUrl = /\.m3u8(\?|$)/i.test(targetUrl);
+  if (req.headers.range && !isLikelyPlaylistUrl) {
     upstreamHeaders.Range = req.headers.range;
   }
 
@@ -1036,7 +1037,9 @@ async function proxyMediaRequest(req, res, proxyPath = '/api/proxy/hls') {
     if (looksLikeM3u8 && req.method !== 'HEAD') {
       const playlistText = await upstream.text();
       if (playlistText.trimStart().startsWith('#EXTM3U')) {
-        const proxyBaseUrl = `${req.protocol}://${req.get('host')}`;
+        const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+        const proxyBaseUrl = `${fwdProto || req.protocol}://${fwdHost || req.get('host')}`;
         const rewritten = rewriteHlsPlaylist(
           playlistText,
           finalUrl,
@@ -1068,6 +1071,9 @@ async function proxyMediaRequest(req, res, proxyPath = '/api/proxy/hls') {
     for (const h of forwardHeaders) {
       const val = upstream.headers.get(h);
       if (val) res.setHeader(h, val);
+    }
+    if (!upstream.headers.get('accept-ranges')) {
+      res.setHeader('Accept-Ranges', 'bytes');
     }
 
     if (req.method === 'HEAD' || !upstream.body) {

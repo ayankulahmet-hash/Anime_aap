@@ -6,8 +6,14 @@ const {
   evaluateStrictPlayback,
 } = require('./mapping_service');
 const { fetchAnimeVostEpisode } = require('./animevost');
-const { fetchDreamCastEpisode } = require('./dreamcast');
 const { fetchAllAnimeEpisodeStream } = require('./allanime');
+const { resolveAniLibriaStream } = require('./sources/anilibria');
+
+const ANILIBRIA_V1_BASES = [
+  'https://aniliberty.top/api/v1',
+  'https://anilibria.top/api/v1',
+];
+const ANILIBRIA_V3_BASE = 'https://api.anilibria.tv/v3';
 
 function normalizeStr(v) {
   return String(v || '')
@@ -64,45 +70,111 @@ function isReleaseBlocked(release) {
 }
 
 /**
- * 1. AniLibria v1 HLS (.m3u8) fetcher by mapped releaseId or alias
+ * 1. AniLibria HLS (.m3u8) fetcher by mapped releaseId or alias
+ * Primary: https://aniliberty.top/api/v1
+ * Fallback: https://anilibria.top/api/v1 -> https://api.anilibria.tv/v3
+ * Prioritizes 1080p (hls_1080 / fhd) -> 720p -> 480p.
  */
 async function fetchMappedAniLibriaEpisode({ releaseId, alias, episodeNumber }) {
   const targetRef = releaseId ? String(releaseId).trim() : String(alias || '').trim();
   if (!targetRef) return null;
 
-  const releaseUrl = `https://anilibria.top/api/v1/anime/releases/${encodeURIComponent(targetRef)}`;
-  const release = await fetchJsonWithTimeout(releaseUrl, {}, 5000);
-  if (!release || isReleaseBlocked(release)) return null;
+  // Primary & mirror v1 API
+  for (const base of ANILIBRIA_V1_BASES) {
+    const releaseUrl = `${base}/anime/releases/${encodeURIComponent(targetRef)}`;
+    const release = await fetchJsonWithTimeout(releaseUrl, {}, 5000);
+    if (!release || isReleaseBlocked(release)) continue;
 
-  const epList = Array.isArray(release.episodes) ? release.episodes : [];
-  if (epList.length === 0) return null;
+    const epList = Array.isArray(release.episodes) ? release.episodes : [];
+    if (epList.length === 0) continue;
 
-  const matchedEp = epList.find((e) => {
-    const ord = Number(e?.ordinal ?? e?.sort_order);
-    return Number.isFinite(ord) && ord === episodeNumber;
-  });
-  if (!matchedEp) return null;
+    const matchedEp = epList.find((e) => {
+      const ord = Number(e?.ordinal ?? e?.sort_order);
+      return Number.isFinite(ord) && ord === episodeNumber;
+    });
+    if (!matchedEp) return null;
+
+    const qualities = {};
+    const hls1080 = String(matchedEp.hls_1080 || '').trim();
+    const hls720 = String(matchedEp.hls_720 || '').trim();
+    const hls480 = String(matchedEp.hls_480 || '').trim();
+    if (hls1080) qualities['1080p'] = hls1080;
+    if (hls720) qualities['720p'] = hls720;
+    if (hls480) qualities['480p'] = hls480;
+
+    const videoUrl = qualities['1080p'] || qualities['720p'] || qualities['480p'];
+    if (!videoUrl) return null;
+
+    const episodeNumbers = epList
+      .map((e) => Number(e?.ordinal ?? e?.sort_order))
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+
+    const opStart =
+      typeof matchedEp?.opening?.start === 'number' ? matchedEp.opening.start : null;
+    const opEnd =
+      typeof matchedEp?.opening?.stop === 'number' ? matchedEp.opening.stop : null;
+
+    return {
+      id: 'anilibria_ru',
+      name: 'AniLibria',
+      language: 'ru',
+      kind: 'dub',
+      flag: '🇷🇺',
+      provider: 'anilibria',
+      videoUrl,
+      qualities,
+      subtitles: [],
+      headers: {},
+      opStart,
+      opEnd,
+      isDirectSource: true,
+      isCustom: false,
+      episodes: episodeNumbers,
+    };
+  }
+
+  // Fallback: AniLibria v3 API
+  const v3Param = releaseId
+    ? `id=${encodeURIComponent(String(releaseId).trim())}`
+    : `code=${encodeURIComponent(String(alias || '').trim())}`;
+  const v3Release = await fetchJsonWithTimeout(`${ANILIBRIA_V3_BASE}/title?${v3Param}`, {}, 5000);
+  if (!v3Release || isReleaseBlocked(v3Release)) return null;
+
+  const host = String(v3Release?.player?.host || 'cache.libria.fun').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const listObj = v3Release?.player?.list;
+  if (!listObj || typeof listObj !== 'object') return null;
+
+  const matchedV3 = listObj[String(episodeNumber)] || null;
+  if (!matchedV3 || !matchedV3.hls) return null;
+
+  const toAbs = (p) => {
+    const s = String(p || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    return `https://${host}${s.startsWith('/') ? s : `/${s}`}`;
+  };
 
   const qualities = {};
-  const hls1080 = String(matchedEp.hls_1080 || '').trim();
-  const hls720 = String(matchedEp.hls_720 || '').trim();
-  const hls480 = String(matchedEp.hls_480 || '').trim();
-  if (hls1080) qualities['1080p'] = hls1080;
-  if (hls720) qualities['720p'] = hls720;
-  if (hls480) qualities['480p'] = hls480;
+  const fhd = toAbs(matchedV3.hls.fhd);
+  const hd = toAbs(matchedV3.hls.hd);
+  const sd = toAbs(matchedV3.hls.sd);
+  if (fhd) qualities['1080p'] = fhd;
+  if (hd) qualities['720p'] = hd;
+  if (sd) qualities['480p'] = sd;
 
   const videoUrl = qualities['1080p'] || qualities['720p'] || qualities['480p'];
   if (!videoUrl) return null;
 
-  const episodeNumbers = epList
-    .map((e) => Number(e?.ordinal ?? e?.sort_order))
+  const episodeNumbers = Object.keys(listObj)
+    .map((k) => Number(k))
     .filter((n) => Number.isFinite(n) && n > 0)
     .sort((a, b) => a - b);
 
-  const opStart =
-    typeof matchedEp?.opening?.start === 'number' ? matchedEp.opening.start : null;
-  const opEnd =
-    typeof matchedEp?.opening?.stop === 'number' ? matchedEp.opening.stop : null;
+  const skips = matchedV3.skips || {};
+  const opArr = Array.isArray(skips.opening) ? skips.opening : [];
+  const opStart = typeof opArr[0] === 'number' ? opArr[0] : null;
+  const opEnd = typeof opArr[1] === 'number' ? opArr[1] : null;
 
   return {
     id: 'anilibria_ru',
@@ -135,17 +207,6 @@ function mapCustomEntryToCanonicalId(entry) {
     return 'animevost_ru';
   }
   if (
-    idLower === 'dreamcast_ru' ||
-    idLower === 'dreamcast' ||
-    idLower === 'sovetromantica_ru' ||
-    idLower === 'sovetromantica' ||
-    nameNorm.includes('dream cast') ||
-    nameNorm.includes('dreamcast') ||
-    nameNorm.includes('sovetromantica')
-  ) {
-    return 'dreamcast_ru';
-  }
-  if (
     idLower === 'original_sub' ||
     idLower === 'japanese_original' ||
     idLower === 'consumet_sub' ||
@@ -167,8 +228,8 @@ function mapCustomEntryToCanonicalId(entry) {
 }
 
 /**
- * 4-Voiceover Clean Ad-Free Aggregator:
- *  1) AniLibria (anilibria_ru)
+ * Strictly 4-Voiceover Clean Ad-Free Aggregator:
+ *  1) AniLibria (anilibria_ru) — default
  *  2) AnimeVost (animevost_ru)
  *  3) Оригинал (Жапонша) (original_sub — AllAnime sub)
  *  4) English Dub (english_dub — AllAnime dub)
@@ -274,39 +335,83 @@ async function aggregateEpisodeDubs({
 
   const libSource = playCheck.allowed ? mapping?.sources?.anilibria || {} : {};
   const vostSource = playCheck.allowed ? mapping?.sources?.animevost || {} : {};
-  const dcSource = playCheck.allowed ? mapping?.sources?.dreamcast || {} : {};
   const allSource = playCheck.allowed ? mapping?.sources?.allanime || {} : {};
   const extSource = playCheck.allowed ? mapping?.sources?.external || {} : {};
 
+  const resolvedEnglish = effEnglish || mapping?.meta?.englishTitle || '';
+  const resolvedRomaji = effRomaji || mapping?.meta?.romajiTitle || '';
+  const resolvedTitle = effTitle || resolvedEnglish || resolvedRomaji;
+  const resolvedYear = effectiveYear || mapping?.meta?.year || null;
+  const resolvedFormat = effectiveFormat || mapping?.meta?.format || null;
+
   const libTargetEp = Math.max(1, epNum + Number(libSource.episodeOffset || 0));
   const vostTargetEp = Math.max(1, epNum + Number(vostSource.episodeOffset || 0));
-  const dcTargetEp = Math.max(1, epNum + Number(dcSource.episodeOffset || 0));
   const allTargetEp = Math.max(
     1,
     epNum + Number(allSource.episodeOffset || extSource.episodeOffset || 0),
   );
 
-  const canQueryAllAnime = playCheck.allowed && Boolean(allSource.showId || extSource.subId || extSource.dubId);
+  const canQueryAllAnime =
+    playCheck.allowed &&
+    Boolean(allSource.showId || extSource.subId || extSource.dubId || resolvedEnglish || resolvedRomaji);
 
-  const [anilibriaRes, animevostRes, dreamcastRes, subRes] = await Promise.allSettled([
-    libSource.releaseId || libSource.alias
-      ? fetchMappedAniLibriaEpisode({
+  const [anilibriaRes, animevostRes, subRes, dubRes] = await Promise.allSettled([
+    (async () => {
+      const hasMultiArcIds =
+        Array.isArray(libSource.releaseIds) && libSource.releaseIds.length > 1;
+      if (!hasMultiArcIds && (libSource.releaseId || libSource.alias)) {
+        const mapped = await fetchMappedAniLibriaEpisode({
           releaseId: libSource.releaseId,
           alias: libSource.alias,
           episodeNumber: libTargetEp,
-        })
-      : Promise.resolve(null),
+        });
+        if (mapped && mapped.videoUrl) return mapped;
+      }
+      const resolved = await resolveAniLibriaStream({
+        anilistId: Number(cleanId),
+        malId: mapping?.mal || null,
+        episode: libTargetEp,
+        romaji: resolvedRomaji,
+        english: resolvedEnglish,
+        russian: mapping?.meta?.russianTitle || '',
+        title: resolvedTitle,
+        year: resolvedYear,
+        format: resolvedFormat,
+        totalEpisodes: totalEpisodes || null,
+        mappedReleaseId: libSource.releaseId || null,
+        mappedReleaseIds: Array.isArray(libSource.releaseIds)
+          ? libSource.releaseIds
+          : null,
+        mappedAlias: libSource.alias || null,
+        proxyBaseUrl,
+      });
+      if (!resolved || !resolved.url) return null;
+      const qualitiesObj = {};
+      for (const q of resolved.qualities || []) {
+        if (q?.label && q?.url) qualitiesObj[q.label] = q.url;
+      }
+      return {
+        id: 'anilibria_ru',
+        name: 'AniLibria',
+        language: 'ru',
+        kind: 'dub',
+        flag: '🇷🇺',
+        provider: 'anilibria',
+        videoUrl: resolved.url,
+        qualities: qualitiesObj,
+        subtitles: [],
+        headers: {},
+        opStart: resolved.opStart ?? null,
+        opEnd: resolved.opEnd ?? null,
+        isDirectSource: true,
+        isCustom: false,
+        episodes: resolved.availableEpisodes || [],
+      };
+    })(),
     vostSource.id
       ? fetchAnimeVostEpisode({
           animevostId: vostSource.id,
           episodeNumber: vostTargetEp,
-          proxyBaseUrl,
-        })
-      : Promise.resolve(null),
-    dcSource.url
-      ? fetchDreamCastEpisode({
-          releaseUrl: dcSource.url,
-          episodeNumber: dcTargetEp,
           proxyBaseUrl,
         })
       : Promise.resolve(null),
@@ -315,14 +420,30 @@ async function aggregateEpisodeDubs({
           showId: allSource.showId,
           anilistId: cleanId,
           malId: mapping?.mal,
-          englishTitle: effEnglish,
-          romajiTitle: effRomaji,
-          title: effTitle,
-          year: effectiveYear,
-          format: effectiveFormat,
+          englishTitle: resolvedEnglish,
+          romajiTitle: resolvedRomaji,
+          title: resolvedTitle,
+          year: resolvedYear,
+          format: resolvedFormat,
           mappedExtSlug: extSource.subId || null,
           episode: allTargetEp,
           translationType: 'sub',
+          proxyBaseUrl,
+        })
+      : Promise.resolve(null),
+    canQueryAllAnime
+      ? fetchAllAnimeEpisodeStream({
+          showId: allSource.showId,
+          anilistId: cleanId,
+          malId: mapping?.mal,
+          englishTitle: resolvedEnglish,
+          romajiTitle: resolvedRomaji,
+          title: resolvedTitle,
+          year: resolvedYear,
+          format: resolvedFormat,
+          mappedExtSlug: extSource.dubId || null,
+          episode: allTargetEp,
+          translationType: 'dub',
           proxyBaseUrl,
         })
       : Promise.resolve(null),
@@ -330,8 +451,8 @@ async function aggregateEpisodeDubs({
 
   const anilibria = anilibriaRes.status === 'fulfilled' ? anilibriaRes.value : null;
   const animevost = animevostRes.status === 'fulfilled' ? animevostRes.value : null;
-  const dreamcast = dreamcastRes.status === 'fulfilled' ? dreamcastRes.value : null;
   const allAnimeSub = subRes.status === 'fulfilled' ? subRes.value : null;
+  const allAnimeDub = dubRes.status === 'fulfilled' ? dubRes.value : null;
 
   const dubs = [];
 
@@ -359,7 +480,7 @@ async function aggregateEpisodeDubs({
     };
   }
 
-  // 1. AniLibria
+  // 1. AniLibria (default)
   const customLibria = customByCanonicalId.get('anilibria_ru');
   if (customLibria) {
     dubs.push(
@@ -391,25 +512,7 @@ async function aggregateEpisodeDubs({
     });
   }
 
-  // 3. Dream Cast (RU)
-  const customDreamCast = customByCanonicalId.get('dreamcast_ru');
-  if (customDreamCast) {
-    dubs.push(
-      buildFromCustom(
-        'dreamcast_ru',
-        { name: 'Dream Cast', language: 'ru', kind: 'dub', flag: '🇷🇺' },
-        customDreamCast,
-      ),
-    );
-  } else if (dreamcast && dreamcast.videoUrl) {
-    dubs.push({
-      ...dreamcast,
-      opStart: anilibria?.opStart ?? null,
-      opEnd: anilibria?.opEnd ?? null,
-    });
-  }
-
-  // 4. Оригинал (Жапонша) — AllAnime Sub
+  // 3. Оригинал (Жапонша) — AllAnime Sub
   const customSub = customByCanonicalId.get('original_sub');
   if (customSub) {
     dubs.push(
@@ -422,6 +525,24 @@ async function aggregateEpisodeDubs({
   } else if (allAnimeSub && allAnimeSub.videoUrl) {
     dubs.push({
       ...allAnimeSub,
+      opStart: anilibria?.opStart ?? null,
+      opEnd: anilibria?.opEnd ?? null,
+    });
+  }
+
+  // 4. English Dub — AllAnime Dub
+  const customDub = customByCanonicalId.get('english_dub');
+  if (customDub) {
+    dubs.push(
+      buildFromCustom(
+        'english_dub',
+        { name: 'English Dub', language: 'en', kind: 'dub', flag: '🇺🇸' },
+        customDub,
+      ),
+    );
+  } else if (allAnimeDub && allAnimeDub.videoUrl) {
+    dubs.push({
+      ...allAnimeDub,
       opStart: anilibria?.opStart ?? null,
       opEnd: anilibria?.opEnd ?? null,
     });

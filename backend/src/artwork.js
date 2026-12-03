@@ -1,24 +1,52 @@
 'use strict';
 
-const {
-  isValidAnilistId,
-  getConfirmedTmdbMapping,
-  saveAutoArtworkMapping,
-} = require('./mapping_service');
-const { smartResolveTmdbSeason } = require('./id_bridge');
-
 const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMG_PREFIX = 'https://image.tmdb.org/t/p/';
 const TMDB_IMG_ORIGINAL = 'https://image.tmdb.org/t/p/original';
-const TMDB_IMG_W1280 = 'https://image.tmdb.org/t/p/w1280';
 const TMDB_IMG_W780 = 'https://image.tmdb.org/t/p/w780';
-const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
 const FANART_TV_BASE = 'https://webservice.fanart.tv/v3/tv';
 const FANART_MOVIE_BASE = 'https://webservice.fanart.tv/v3/movies';
-const CACHE_SCHEMA_VERSION = 6;
+const CACHE_SCHEMA_VERSION = 14;
 
-// Fast 0ms in-memory RAM cache keyed strictly by integer anilistId
+/**
+ * Strict Japanese Animation Guard for TMDB /tv/{id} or /movie/{id} responses:
+ *   1) genres MUST contain 16 (Animation)
+ *   2) origin_country MUST contain 'JP' OR original_language === 'ja'
+ * Blocks 100% of foreign live-action movies/series (like "IN THE HOUSE").
+ */
+function isJapaneseTmdbMedia(detailsData) {
+  if (!detailsData || typeof detailsData !== 'object') return false;
+  const genreIds = Array.isArray(detailsData.genres)
+    ? detailsData.genres.map((g) => Number(g?.id))
+    : Array.isArray(detailsData.genre_ids)
+      ? detailsData.genre_ids.map((id) => Number(id))
+      : [];
+  if (!genreIds.includes(16)) return false;
+
+  const origLang = String(detailsData.original_language || '').toLowerCase();
+  const originCountries = Array.isArray(detailsData.origin_country)
+    ? detailsData.origin_country.map((c) => String(c).toUpperCase())
+    : [];
+  const prodCountries = Array.isArray(detailsData.production_countries)
+    ? detailsData.production_countries.map((c) => String(c?.iso_3166_1 || '').toUpperCase())
+    : [];
+
+  return (
+    origLang === 'ja' ||
+    originCountries.includes('JP') ||
+    prodCountries.includes('JP')
+  );
+}
+
+// Fast 0ms RAM caches keyed strictly by tmdbId + seasonNumber
+const showMetaRamCache = new Map();
 const artworkRamCache = new Map();
 const inFlightRequests = new Map();
+
+function isValidTmdbId(value) {
+  const s = String(value ?? '').trim();
+  return /^[1-9]\d*$/.test(s);
+}
 
 function getTmdbApiKey() {
   return (process.env.TMDB_API_KEY || '').trim();
@@ -29,64 +57,95 @@ function getFanartApiKey() {
 }
 
 function isTmdbImageUrl(url) {
-  return typeof url === 'string' && url.trim().startsWith('https://image.tmdb.org/t/p/');
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith(TMDB_IMG_PREFIX) &&
+    trimmed.length > TMDB_IMG_PREFIX.length + 5
+  );
 }
 
-function isFanartLogoUrl(url) {
-  return typeof url === 'string' && url.trim().includes('fanart.tv/');
+function isFanartImageUrl(url) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim().toLowerCase();
+  return trimmed.startsWith('https://assets.fanart.tv/') || trimmed.includes('fanart.tv/');
+}
+
+function isOfficialTmdbOrFanartUrl(url) {
+  return isTmdbImageUrl(url) || isFanartImageUrl(url);
+}
+
+function ensureTmdbUrl(url) {
+  return isTmdbImageUrl(url) ? url.trim() : '';
+}
+
+function ensureOfficialUrl(url) {
+  return isOfficialTmdbOrFanartUrl(url) ? url.trim() : '';
 }
 
 function isValidCacheEntry(entry, { needFull = false } = {}) {
   if (!entry || typeof entry !== 'object') return false;
   if (entry.cacheSchemaVersion !== CACHE_SCHEMA_VERSION) return false;
   if (!entry.tmdbId) return false;
-  if (!isTmdbImageUrl(entry.backdropUrl) && !isTmdbImageUrl(entry.posterUrl)) {
+  // Strictly TMDB for both backdropUrl and posterUrl (NEVER Fanart.tv for wallpapers!)
+  if (!isTmdbImageUrl(entry.backdropUrl) || !isTmdbImageUrl(entry.posterUrl)) {
+    return false;
+  }
+  if (entry.logoUrl && !isOfficialTmdbOrFanartUrl(entry.logoUrl)) {
     return false;
   }
   if (needFull && entry.fullResolved !== true) return false;
+  if (
+    needFull &&
+    entry.mediaType === 'tv' &&
+    (!Array.isArray(entry.seasons) || entry.seasons.length === 0)
+  ) {
+    return false;
+  }
   return true;
 }
 
-function cleanSeasonSubtitle(rawName, seasonNumber) {
+function cleanSeasonDisplayName(rawName, seasonNumber) {
   const s = String(rawName || '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!s) return '';
-  if (seasonNumber === 0) return s;
-  const genericRegex = new RegExp(
-    `^(?:season\\s*${seasonNumber}|series\\s*${seasonNumber}|сезон\\s*${seasonNumber}|${seasonNumber}(?:st|nd|rd|th)?\\s*season|${seasonNumber}[\\s-]*(?:сезон|маусым))$`,
-    'i',
-  );
-  if (genericRegex.test(s)) return '';
+  if (!s) return `Season ${seasonNumber}`;
   return s;
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
-  const signal =
-    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(timeoutMs)
-      : (() => {
-          const c = new AbortController();
-          const t = setTimeout(() => c.abort(), timeoutMs);
-          if (typeof t.unref === 'function') t.unref();
-          return c.signal;
-        })();
+async function fetchJsonWithTimeout(url, timeoutMs = 6000, retries = 2) {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const signal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(timeoutMs)
+        : (() => {
+            const c = new AbortController();
+            const t = setTimeout(() => c.abort(), timeoutMs);
+            if (typeof t.unref === 'function') t.unref();
+            return c.signal;
+          })();
 
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal,
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (_) {
-    return null;
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      if (res.status === 404) return null;
+      if (res.ok) return await res.json();
+      if (res.status < 500 && res.status !== 429) return null;
+    } catch (_) {
+      // retry transient socket/timeout errors
+    }
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+    }
   }
+  return null;
 }
 
 /**
- * Picks clean PNG logo from Fanart.tv response (en -> ja -> language-less/any).
+ * Primary transparent PNG logo from Fanart.tv (hdtvlogo / clearlogo, en -> ja priority).
  */
 function pickFanartLogo(fanartData) {
   if (!fanartData || typeof fanartData !== 'object') return '';
@@ -97,7 +156,7 @@ function pickFanartLogo(fanartData) {
     Array.isArray(fanartData.movielogo) ? fanartData.movielogo : [],
   ];
 
-  // Pass 1: Prefer English ('en')
+  // Pass 1: English ('en')
   for (const list of pools) {
     const enItems = list
       .filter(
@@ -109,12 +168,12 @@ function pickFanartLogo(fanartData) {
       )
       .sort((a, b) => Number(b.likes || 0) - Number(a.likes || 0));
     if (enItems.length > 0) {
-      return enItems[0].url.trim();
+      return ensureOfficialUrl(enItems[0].url.trim());
     }
   }
 
-  // Pass 2: Prefer Japanese ('ja'/'jp'), then language-less, then any
-  const scoreFallbackLang = (lang) => {
+  // Pass 2: Japanese ('ja'/'jp') -> language-less -> any
+  const langRank = (lang) => {
     const l = String(lang || '').toLowerCase();
     if (l === 'ja' || l === 'jp') return 3;
     if (l === '' || l === '00') return 2;
@@ -125,12 +184,12 @@ function pickFanartLogo(fanartData) {
     const valid = list
       .filter((item) => item && typeof item.url === 'string' && item.url.trim())
       .sort((a, b) => {
-        const diff = scoreFallbackLang(b.lang) - scoreFallbackLang(a.lang);
+        const diff = langRank(b.lang) - langRank(a.lang);
         if (diff !== 0) return diff;
         return Number(b.likes || 0) - Number(a.likes || 0);
       });
     if (valid.length > 0) {
-      return valid[0].url.trim();
+      return ensureOfficialUrl(valid[0].url.trim());
     }
   }
 
@@ -138,8 +197,7 @@ function pickFanartLogo(fanartData) {
 }
 
 /**
- * Fallback PNG logo selector from TMDB /images?include_image_language=en,ja,null
- * when Fanart.tv does not have a logo.
+ * Fallback transparent PNG logo from TMDB /images?include_image_language=null,en,ja (`original`).
  */
 function pickTmdbLogo(imgData) {
   const logos = Array.isArray(imgData?.logos) ? imgData.logos : [];
@@ -147,7 +205,7 @@ function pickTmdbLogo(imgData) {
     (l) =>
       l &&
       typeof l.file_path === 'string' &&
-      l.file_path.trim() &&
+      l.file_path.trim().startsWith('/') &&
       !l.file_path.toLowerCase().endsWith('.svg'),
   );
   if (pngs.length === 0) return '';
@@ -168,7 +226,119 @@ function pickTmdbLogo(imgData) {
     return Number(b.width || 0) - Number(a.width || 0);
   });
 
-  return `${TMDB_IMG_W500}${pngs[0].file_path}`;
+  return ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${pngs[0].file_path}`);
+}
+
+/**
+ * Strictly TMDB HD/4K wallpapers (ZERO Fanart.tv backdrops, NEVER episode.still_path):
+ *   - Index 0 (Season 1 / default): ALWAYS the official primary `tv.backdrop_path`
+ *     (`https://image.tmdb.org/t/p/original{backdrop_path}`) from GET /3/tv/{tmdbId}!
+ *   - Index 1..N (Season 2+): TMDB `/images?include_image_language=null,en,ja` `backdrops`
+ *     with textless (`iso_639_1 === null`) and `width >= 1920` (4K 3840px first) prioritized!
+ */
+function buildClean4kWallpapers(detailsRu, detailsEn, imgData) {
+  const rawBackdrops = Array.isArray(imgData?.backdrops) ? imgData.backdrops : [];
+  const valid = rawBackdrops.filter(
+    (b) => b && typeof b.file_path === 'string' && b.file_path.trim().startsWith('/'),
+  );
+
+  const primaryBackdropPath = String(
+    detailsRu?.backdrop_path || detailsEn?.backdrop_path || '',
+  ).trim();
+
+  const by4kThenVotesDesc = (a, b) => {
+    const a4k = Number(a.width || 0) >= 3840 ? 1 : 0;
+    const b4k = Number(b.width || 0) >= 3840 ? 1 : 0;
+    if (b4k !== a4k) return b4k - a4k;
+    const wDiff = Number(b.width || 0) - Number(a.width || 0);
+    if (wDiff !== 0) return wDiff;
+    const cDiff = Number(b.vote_count || 0) - Number(a.vote_count || 0);
+    if (cDiff !== 0) return cDiff;
+    return Number(b.vote_average || 0) - Number(a.vote_average || 0);
+  };
+
+  const tier1Textless4kHd = valid
+    .filter(
+      (b) =>
+        (b.iso_639_1 === null || b.iso_639_1 === '') && Number(b.width || 0) >= 1920,
+    )
+    .sort(by4kThenVotesDesc);
+
+  const tier2Other4kHd = valid
+    .filter(
+      (b) =>
+        b.iso_639_1 !== null && b.iso_639_1 !== '' && Number(b.width || 0) >= 1920,
+    )
+    .sort(by4kThenVotesDesc);
+
+  const tier3TextlessOther = valid
+    .filter(
+      (b) =>
+        (b.iso_639_1 === null || b.iso_639_1 === '') && Number(b.width || 0) < 1920,
+    )
+    .sort(by4kThenVotesDesc);
+
+  const tier4Remaining = valid
+    .filter(
+      (b) =>
+        b.iso_639_1 !== null && b.iso_639_1 !== '' && Number(b.width || 0) < 1920,
+    )
+    .sort(by4kThenVotesDesc);
+
+  const ordered = [];
+  const seenUrl = new Set();
+  const pushItem = (entry) => {
+    if (!entry || !entry.url || !isTmdbImageUrl(entry.url) || seenUrl.has(entry.url)) return;
+    seenUrl.add(entry.url);
+    ordered.push(entry);
+  };
+
+  // Index 0 (Season 1 / Hero / Main page): ALWAYS exact official TMDB primary backdrop_path
+  if (primaryBackdropPath.startsWith('/')) {
+    const matched = valid.find((b) => b.file_path === primaryBackdropPath);
+    pushItem({
+      url: `${TMDB_IMG_ORIGINAL}${primaryBackdropPath}`,
+      iso_639_1: matched ? matched.iso_639_1 || null : null,
+      width: Number(matched?.width || 1920),
+      source: 'tmdb_primary',
+    });
+  }
+
+  // Index 1..N (Season 2+): textless 4K/FullHD TMDB backdrops
+  for (const b of tier1Textless4kHd) {
+    pushItem({
+      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      iso_639_1: null,
+      width: Number(b.width || 0),
+      source: 'tmdb',
+    });
+  }
+  for (const b of tier2Other4kHd) {
+    pushItem({
+      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      iso_639_1: b.iso_639_1 || null,
+      width: Number(b.width || 0),
+      source: 'tmdb',
+    });
+  }
+  for (const b of tier3TextlessOther) {
+    pushItem({
+      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      iso_639_1: null,
+      width: Number(b.width || 0),
+      source: 'tmdb',
+    });
+  }
+  for (const b of tier4Remaining) {
+    pushItem({
+      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      iso_639_1: b.iso_639_1 || null,
+      width: Number(b.width || 0),
+      source: 'tmdb',
+    });
+  }
+
+  return ordered;
 }
 
 function emptyArtworkResponse(cleanId, rating = 0, seasonNumber = 1) {
@@ -176,12 +346,15 @@ function emptyArtworkResponse(cleanId, rating = 0, seasonNumber = 1) {
     animeId: cleanId,
     tmdbId: null,
     tvdbId: null,
+    mediaType: 'tv',
     seasonNumber,
     seasonName: '',
     seasonOverview: '',
     episodeCount: 0,
     seasons: [],
     backdrops: [],
+    backdropIso639: null,
+    backdropWidth: 0,
     tmdbConfirmed: false,
     hasTmdbArtwork: false,
     logoUrl: '',
@@ -196,30 +369,206 @@ function emptyArtworkResponse(cleanId, rating = 0, seasonNumber = 1) {
 }
 
 /**
- * Resolves season-accurate artwork strictly keyed by integer anilistId:
- * 1) Season-specific TMDB Poster (GET /tv/{tmdb_id}/season/{season} -> w780)
- * 2) Unique per-season TMDB 4K/HD Backdrop:
- *    - Season 1 (or Movie): main /tv/{tmdb_id} 4K backdrop_path
- *    - Season >= 2 or Season 0 (OVA/Special): highest-rated 16:9 episode still from that season
- *      (in original resolution), or distinct indexed backdrop from /tv/{tmdb_id}/images
- * 3) Transparent PNG Logo: Fanart.tv primary (en -> ja) + TMDB PNG logos fallback
- * 4) Episode Stills: strictly from the selected TMDB season (w780)
+ * Fetches and caches TMDB + Fanart.tv show/movie metadata directly by tmdbId:
+ * - Official TV seasons (season_number >= 1 && episode_count > 0)
+ * - Clean textless 4K wallpapers (TMDB backdrops iso_639_1 === null + Fanart.tv showbackground)
+ * - Transparent PNG logo (Fanart.tv primary + TMDB logos fallback)
+ */
+async function fetchShowMeta({
+  tmdbId,
+  mediaType = 'tv',
+  forceRefresh = false,
+  skipFanart = false,
+}) {
+  const tmdbKey = getTmdbApiKey();
+  const fanartKey = getFanartApiKey();
+  const numId = Number(tmdbId || 0);
+  if (!tmdbKey || !Number.isInteger(numId) || numId <= 0) return null;
+
+  const mType = mediaType === 'movie' ? 'movie' : 'tv';
+  const metaKey = `${mType}:${numId}`;
+  if (!forceRefresh) {
+    const hit = showMetaRamCache.get(metaKey);
+    if (hit && Date.now() < hit.expiresAt && (skipFanart || hit.hasFanartChecked)) {
+      return hit.data;
+    }
+  }
+
+  const detailsRuUrl = `${TMDB_BASE}/${mType}/${numId}?api_key=${encodeURIComponent(
+    tmdbKey,
+  )}&language=ru-RU`;
+  const detailsEnUrl = `${TMDB_BASE}/${mType}/${numId}?api_key=${encodeURIComponent(
+    tmdbKey,
+  )}&language=en-US`;
+  const imgUrl = `${TMDB_BASE}/${mType}/${numId}/images?api_key=${encodeURIComponent(
+    tmdbKey,
+  )}&include_image_language=null,en,ja`;
+  const extUrl =
+    mType === 'tv' && !skipFanart
+      ? `${TMDB_BASE}/tv/${numId}/external_ids?api_key=${encodeURIComponent(tmdbKey)}`
+      : null;
+  const movieFanartUrl =
+    mType === 'movie' && !skipFanart && fanartKey
+      ? `${FANART_MOVIE_BASE}/${numId}?api_key=${encodeURIComponent(fanartKey)}`
+      : null;
+
+  const [ruSettled, enSettled, imgSettled, extSettled, movieFanartSettled] =
+    await Promise.allSettled([
+      fetchJsonWithTimeout(detailsRuUrl, 6000, 2),
+      fetchJsonWithTimeout(detailsEnUrl, 6000, 2),
+      fetchJsonWithTimeout(imgUrl, 6000, 2),
+      extUrl ? fetchJsonWithTimeout(extUrl, 5000, 1) : Promise.resolve(null),
+      movieFanartUrl ? fetchJsonWithTimeout(movieFanartUrl, 5500, 1) : Promise.resolve(null),
+    ]);
+
+  const detailsRu = ruSettled.status === 'fulfilled' ? ruSettled.value : null;
+  const detailsEn = enSettled.status === 'fulfilled' ? enSettled.value : null;
+  const detailsData = detailsRu || detailsEn;
+  const imgData = imgSettled.status === 'fulfilled' ? imgSettled.value : null;
+  const extData = extSettled.status === 'fulfilled' ? extSettled.value : null;
+  let fanartData = movieFanartSettled.status === 'fulfilled' ? movieFanartSettled.value : null;
+
+  // Require real TMDB details AND strict Japanese Animation Guard (genre 16 + JP/ja)
+  if (!detailsData) return null;
+  if (!isJapaneseTmdbMedia(detailsEn || detailsRu)) return null;
+
+  const tvdbId = Number(extData?.tvdb_id || 0) || null;
+  if (!skipFanart && fanartKey && mType === 'tv' && tvdbId && !fanartData) {
+    fanartData = await fetchJsonWithTimeout(
+      `${FANART_TV_BASE}/${tvdbId}?api_key=${encodeURIComponent(fanartKey)}`,
+      4500,
+    );
+  }
+
+  const cleanWallpapers = buildClean4kWallpapers(detailsRu, detailsEn, imgData);
+  const wallpaperUrls = cleanWallpapers.map((w) => w.url);
+  // Fanart.tv is used ONLY for transparent PNG logos (hdtvlogo / clearlogo), NEVER for backdrops!
+  const fanartLogo = pickFanartLogo(fanartData);
+  const logoUrl = fanartLogo || pickTmdbLogo(imgData);
+
+  const rawPosters = Array.isArray(imgData?.posters) ? imgData.posters : [];
+  const firstImgPoster = rawPosters.find((p) => p?.file_path)?.file_path || '';
+  // Official primary poster directly from GET /3/tv/{tmdb_id}?language=ru-RU (fallback en-US)
+  const seriesPosterPath =
+    detailsRu?.poster_path || detailsEn?.poster_path || firstImgPoster || '';
+  const seriesPosterUrl = seriesPosterPath
+    ? ensureTmdbUrl(`${TMDB_IMG_W780}${seriesPosterPath}`)
+    : '';
+
+  // Clean TMDB official TV seasons ONLY (season_number >= 1 && episode_count > 0)
+  const rawSeasonsRu = Array.isArray(detailsRu?.seasons) ? detailsRu.seasons : [];
+  const rawSeasonsEn = Array.isArray(detailsEn?.seasons) ? detailsEn.seasons : [];
+  const enSeasonByNum = new Map();
+  for (const s of rawSeasonsEn) {
+    if (s && Number.isInteger(s.season_number)) {
+      enSeasonByNum.set(s.season_number, s);
+    }
+  }
+
+  const baseSeasons = rawSeasonsRu.length > 0 ? rawSeasonsRu : rawSeasonsEn;
+  const officialSeasons = [];
+  if (mType === 'tv') {
+    const filtered = baseSeasons
+      .filter((s) => s && Number(s.season_number) >= 1 && Number(s.episode_count) > 0)
+      .sort((a, b) => Number(a.season_number) - Number(b.season_number));
+
+    for (const s of filtered) {
+      const sNum = Number(s.season_number);
+      const enS = enSeasonByNum.get(sNum);
+      const rawName = String(enS?.name || s.name || '').trim();
+      // Season 1 uses primary official tv.poster_path; Season 2+ uses season.poster_path (fallback tv.poster_path)
+      const sPosterPath =
+        sNum === 1
+          ? seriesPosterPath || s.poster_path || enS?.poster_path || ''
+          : s.poster_path || enS?.poster_path || seriesPosterPath || '';
+      const sPosterUrl = sPosterPath
+        ? ensureTmdbUrl(`${TMDB_IMG_W780}${sPosterPath}`)
+        : seriesPosterUrl;
+      const wpObj =
+        cleanWallpapers.length > 0
+          ? cleanWallpapers[(sNum - 1) % cleanWallpapers.length]
+          : null;
+      officialSeasons.push({
+        seasonNumber: sNum,
+        name: cleanSeasonDisplayName(rawName, sNum),
+        episodeCount: Number(s.episode_count || 0),
+        posterUrl: sPosterUrl,
+        backdropUrl: wpObj ? ensureTmdbUrl(wpObj.url) : '',
+        backdropIso639: wpObj ? wpObj.iso_639_1 : null,
+        backdropWidth: wpObj ? wpObj.width : 0,
+        overview: String(s.overview || enS?.overview || '').trim(),
+        airDate: String(s.air_date || enS?.air_date || '').trim(),
+      });
+    }
+  }
+
+  const meta = {
+    tmdbId: numId,
+    mediaType: mType,
+    tvdbId,
+    titleRu: String(detailsRu?.name || detailsRu?.title || '').trim(),
+    titleEn: String(detailsEn?.name || detailsEn?.title || '').trim(),
+    originalTitle: String(
+      detailsEn?.original_name || detailsEn?.original_title || detailsRu?.original_name || '',
+    ).trim(),
+    overviewRu: String(detailsRu?.overview || '').trim(),
+    overviewEn: String(detailsEn?.overview || '').trim(),
+    rating: detailsData?.vote_average
+      ? Number(Number(detailsData.vote_average).toFixed(1))
+      : 0,
+    firstAirDate: String(
+      detailsData?.first_air_date || detailsData?.release_date || '',
+    ).trim(),
+    status: String(detailsData?.status || '').trim(),
+    episodeRunTime:
+      Array.isArray(detailsData?.episode_run_time) && detailsData.episode_run_time.length > 0
+        ? Number(detailsData.episode_run_time[0]) || 24
+        : Number(detailsData?.runtime || 24),
+    genres: Array.isArray(detailsEn?.genres)
+      ? detailsEn.genres.map((g) => String(g?.name || '').trim()).filter(Boolean)
+      : [],
+    seriesPosterUrl,
+    cleanWallpapers,
+    wallpapers: wallpaperUrls,
+    logoUrl,
+    seasons: officialSeasons,
+  };
+
+  showMetaRamCache.set(metaKey, {
+    data: meta,
+    hasFanartChecked: !skipFanart,
+    expiresAt: Date.now() + 30 * 60 * 1000,
+  });
+
+  return meta;
+}
+
+/**
+ * Resolves 100% TMDB + Fanart.tv artwork strictly by integer tmdbId and seasonNumber.
  */
 async function resolveAnimeArtwork({
   db,
   mutateDb,
   animeId,
-  queryTitles = [],
+  tmdbId: explicitTmdbId = null,
+  mediaType: explicitMediaType = null,
+  seasonNumber: requestedSeason = null,
   forceRefresh = false,
   lightweight = false,
 }) {
-  const cleanId = String(animeId || '').trim();
-  if (!isValidAnilistId(cleanId)) {
+  const cleanId = String(explicitTmdbId || animeId || '').trim();
+  if (!isValidTmdbId(cleanId)) {
     return emptyArtworkResponse(cleanId);
   }
 
+  const tmdbId = Number(cleanId);
+  const reqSeasonInt =
+    requestedSeason !== null && requestedSeason !== undefined && Number(requestedSeason) >= 1
+      ? Math.floor(Number(requestedSeason))
+      : 1;
+
   const needFull = !lightweight;
-  const cacheKey = `v6:${cleanId}`;
+  const cacheKey = `v14:${tmdbId}:${explicitMediaType || 'auto'}:s${reqSeasonInt}`;
 
   if (!forceRefresh) {
     const ramHit = artworkRamCache.get(cacheKey);
@@ -239,273 +588,158 @@ async function resolveAnimeArtwork({
   }
 
   const workPromise = (async () => {
-    const dbAnime = Array.isArray(db?.animes)
-      ? db.animes.find((a) => String(a.id) === cleanId)
-      : null;
-
     const tmdbKey = getTmdbApiKey();
-    const fanartKey = getFanartApiKey();
     if (!tmdbKey) {
-      return emptyArtworkResponse(cleanId, dbAnime?.rating, 1);
+      return emptyArtworkResponse(cleanId, 0, reqSeasonInt);
     }
 
-    // Tier 1: anime_mapping.json + Fribb + Kometa
-    const bridgeInfo = await getConfirmedTmdbMapping(cleanId);
-    let tmdbTarget = bridgeInfo?.tmdb || null;
-    let tvdbId = bridgeInfo?.tvdbId || null;
-    let malId = bridgeInfo?.mal || null;
-
-    // Tier 2: Smart Auto-Search if missing tmdbId OR missing season number on TV/OVA
-    const needsTier2 =
-      !tmdbTarget ||
-      !tmdbTarget.id ||
-      (tmdbTarget.type === 'tv' &&
-        (tmdbTarget.season === null || tmdbTarget.season === undefined));
-
-    if (needsTier2) {
-      const titlesToTry = [
-        ...queryTitles,
-        dbAnime?.romajiTitle,
-        dbAnime?.englishTitle,
-        dbAnime?.title,
-      ].filter(Boolean);
-
-      const smart = await smartResolveTmdbSeason({
-        anilistId: cleanId,
-        existingTmdb: tmdbTarget,
-        existingTvdbId: tvdbId,
-        tmdbKey,
-        queryTitles: titlesToTry,
-        format: bridgeInfo?.format || dbAnime?.format || null,
-        year: dbAnime?.year || null,
-      });
-
-      if (smart?.tmdb?.id) {
-        tmdbTarget = smart.tmdb;
-        if (!tvdbId && smart.tvdbId) tvdbId = smart.tvdbId;
-        if (!malId && smart.malId) malId = smart.malId;
-        await saveAutoArtworkMapping({
-          anilistId: cleanId,
-          tmdb: tmdbTarget,
-          tvdbId,
-          malId,
-        });
-      }
-    }
-
-    if (!tmdbTarget || !tmdbTarget.id) {
-      return emptyArtworkResponse(cleanId, dbAnime?.rating, 1);
-    }
-
-    const mediaType = tmdbTarget.type === 'movie' ? 'movie' : 'tv';
-    const tmdbId = Number(tmdbTarget.id);
-    const mappedSeason =
-      mediaType === 'movie'
-        ? 1
-        : Number.isInteger(Number(tmdbTarget.season)) && Number(tmdbTarget.season) >= 0
-          ? Number(tmdbTarget.season)
-          : 1;
-
-    const detailsUrl = `${TMDB_BASE}/${mediaType}/${tmdbId}?api_key=${encodeURIComponent(tmdbKey)}`;
-    const imgUrl = `${TMDB_BASE}/${mediaType}/${tmdbId}/images?api_key=${encodeURIComponent(
-      tmdbKey,
-    )}&include_image_language=en,ja,null`;
-    // Always fetch season endpoint for TV (including season 0, 1, 2, 3...) for exact season poster + stills!
-    const seasonUrl =
-      mediaType === 'tv'
-        ? `${TMDB_BASE}/tv/${tmdbId}/season/${mappedSeason}?api_key=${encodeURIComponent(tmdbKey)}`
-        : null;
-    const extUrl =
-      mediaType === 'tv' && !tvdbId
-        ? `${TMDB_BASE}/tv/${tmdbId}/external_ids?api_key=${encodeURIComponent(tmdbKey)}`
-        : null;
-
-    const immediateFanartUrl =
-      fanartKey && mediaType === 'movie'
-        ? `${FANART_MOVIE_BASE}/${tmdbId}?api_key=${encodeURIComponent(fanartKey)}`
-        : fanartKey && mediaType === 'tv' && tvdbId
-          ? `${FANART_TV_BASE}/${tvdbId}?api_key=${encodeURIComponent(fanartKey)}`
-          : null;
-
-    const [detailsSettled, imgSettled, seasonSettled, extSettled, fanartSettled] =
-      await Promise.allSettled([
-        fetchJsonWithTimeout(detailsUrl, 4500),
-        fetchJsonWithTimeout(imgUrl, 4500),
-        seasonUrl ? fetchJsonWithTimeout(seasonUrl, 4500) : Promise.resolve(null),
-        extUrl ? fetchJsonWithTimeout(extUrl, 3500) : Promise.resolve(null),
-        immediateFanartUrl
-          ? fetchJsonWithTimeout(immediateFanartUrl, 4500)
-          : Promise.resolve(null),
-      ]);
-
-    const detailsData = detailsSettled.status === 'fulfilled' ? detailsSettled.value : null;
-    const imgData = imgSettled.status === 'fulfilled' ? imgSettled.value : null;
-    const seasonData = seasonSettled.status === 'fulfilled' ? seasonSettled.value : null;
-    const extData = extSettled.status === 'fulfilled' ? extSettled.value : null;
-    let fanartData = fanartSettled.status === 'fulfilled' ? fanartSettled.value : null;
-
-    if (!detailsData && !imgData && !seasonData) {
-      return emptyArtworkResponse(cleanId, dbAnime?.rating, mappedSeason);
-    }
-
-    if (!tvdbId && extData?.tvdb_id) {
-      tvdbId = Number(extData.tvdb_id) || null;
-    }
-
-    if (!fanartData && fanartKey && mediaType === 'tv' && tvdbId) {
-      fanartData = await fetchJsonWithTimeout(
-        `${FANART_TV_BASE}/${tvdbId}?api_key=${encodeURIComponent(fanartKey)}`,
-        4000,
-      );
-    }
-
-    // Persist auto-discovered tvdbId / season mapping into anime_mapping.json if not yet saved
-    if (!needsTier2 && tvdbId) {
-      saveAutoArtworkMapping({
-        anilistId: cleanId,
-        tmdb: { type: mediaType, id: tmdbId, season: mappedSeason },
-        tvdbId,
-        malId,
-      }).catch(() => {});
-    }
-
-    // Logo: Fanart.tv primary (en -> ja), TMDB PNG logos fallback
-    const fanartLogo = pickFanartLogo(fanartData);
-    const logoUrl = fanartLogo || pickTmdbLogo(imgData);
-
-    const tmdbRating = detailsData?.vote_average
-      ? Number(Number(detailsData.vote_average).toFixed(1))
-      : Number(dbAnime?.rating || 0);
-
-    // 1. Season-specific TMDB Poster (w780 primary!)
-    const rawPosters = Array.isArray(imgData?.posters) ? imgData.posters : [];
-    const firstImgPosterPath = rawPosters.find((p) => p?.file_path)?.file_path || '';
-    const chosenPosterPath =
-      seasonData?.poster_path || detailsData?.poster_path || firstImgPosterPath || '';
-    const posterW780Url = chosenPosterPath ? `${TMDB_IMG_W780}${chosenPosterPath}` : '';
-    const posterUrl = posterW780Url;
-
-    // 2. TMDB Backdrops pool (/tv/{id} main + /tv/{id}/images backdrops)
-    const primaryBackdropPath = detailsData?.backdrop_path || '';
-    const rawBackdrops = Array.isArray(imgData?.backdrops) ? imgData.backdrops : [];
-    const sortedBackdrops = [...rawBackdrops]
-      .filter((b) => b && b.file_path)
-      .sort((a, b) => {
-        const wDiff =
-          (Number(b.width || 0) >= 1280 ? 1 : 0) - (Number(a.width || 0) >= 1280 ? 1 : 0);
-        if (wDiff !== 0) return wDiff;
-        const vDiff = Number(b.vote_average || 0) - Number(a.vote_average || 0);
-        if (vDiff !== 0) return vDiff;
-        return Number(b.vote_count || 0) - Number(a.vote_count || 0);
-      });
-
-    const backdropPaths = [];
-    const seenBgPath = new Set();
-    const pushBgPath = (fp) => {
-      const cleanFp = String(fp || '').trim();
-      if (cleanFp && !seenBgPath.has(cleanFp)) {
-        seenBgPath.add(cleanFp);
-        backdropPaths.push(cleanFp);
-      }
-    };
-    if (primaryBackdropPath) pushBgPath(primaryBackdropPath);
-    for (const b of sortedBackdrops) {
-      pushBgPath(b.file_path);
-    }
-
-    const backdropsPool = backdropPaths.map((fp) => `${TMDB_IMG_ORIGINAL}${fp}`);
-
-    // 3. Season-specific Episode Stills (w780) + highest-rated 16:9 still for S2+ / OVA backdrop
-    const episodeStillItems = [];
-    const rawEpisodes = Array.isArray(seasonData?.episodes) ? seasonData.episodes : [];
-    const ratedSeasonStills = [];
-
-    for (const ep of rawEpisodes) {
-      if (!ep) continue;
-      const epNum = Number(ep.episode_number || episodeStillItems.length + 1);
-      const stillPath = ep.still_path ? String(ep.still_path).trim() : '';
-      const epVote = Number(ep.vote_average || 0);
-      const epVoteCount = Number(ep.vote_count || 0);
-      if (stillPath) {
-        ratedSeasonStills.push({
-          stillPath,
-          voteAverage: epVote,
-          voteCount: epVoteCount,
-        });
-      }
-      episodeStillItems.push({
-        episodeNumber: epNum,
-        title: String(ep.name || `Episode ${epNum}`).trim(),
-        stillUrl: stillPath ? `${TMDB_IMG_W780}${stillPath}` : '',
-        overview: String(ep.overview || '').trim(),
-        voteAverage: epVote > 0 ? Number(epVote.toFixed(1)) : tmdbRating,
-      });
-    }
-
-    ratedSeasonStills.sort((a, b) => {
-      if (b.voteAverage !== a.voteAverage) return b.voteAverage - a.voteAverage;
-      return b.voteCount - a.voteCount;
+    let mediaType = explicitMediaType === 'movie' ? 'movie' : 'tv';
+    let showMeta = await fetchShowMeta({
+      tmdbId,
+      mediaType,
+      forceRefresh,
+      skipFanart: false,
     });
-    const bestSeasonStillPath =
-      ratedSeasonStills.find((s) => s.stillPath !== primaryBackdropPath)?.stillPath ||
-      ratedSeasonStills[0]?.stillPath ||
-      '';
 
-    // 4. Unique Per-Season Backdrop Selection:
-    // - Season 1 (or Movie): main 4K backdrop_path
-    // - Season >= 2 or Season 0 (OVA): highest-rated 16:9 episode still from that season (original),
-    //   or distinct indexed backdrop from /images
-    let chosenBackdropPath = '';
-    if (mediaType === 'movie' || mappedSeason === 1) {
-      chosenBackdropPath = primaryBackdropPath || backdropPaths[0] || bestSeasonStillPath || '';
-    } else if (bestSeasonStillPath) {
-      chosenBackdropPath = bestSeasonStillPath;
-    } else if (backdropPaths.length > 1) {
-      const idx =
-        mappedSeason === 0
-          ? backdropPaths.length - 1
-          : (mappedSeason - 1) % backdropPaths.length;
-      chosenBackdropPath = backdropPaths[idx];
-    } else {
-      chosenBackdropPath = backdropPaths[0] || '';
+    // If not found as TV and mediaType wasn't forced, check Movie
+    if (!showMeta && !explicitMediaType) {
+      mediaType = 'movie';
+      showMeta = await fetchShowMeta({
+        tmdbId,
+        mediaType: 'movie',
+        forceRefresh,
+        skipFanart: false,
+      });
     }
 
-    const backdropUrl = chosenBackdropPath ? `${TMDB_IMG_ORIGINAL}${chosenBackdropPath}` : '';
-    const backdropW1280Url = chosenBackdropPath ? `${TMDB_IMG_W1280}${chosenBackdropPath}` : '';
-    const fallbackStillW780 = chosenBackdropPath ? `${TMDB_IMG_W780}${chosenBackdropPath}` : '';
+    if (!showMeta) {
+      return emptyArtworkResponse(cleanId, 0, reqSeasonInt);
+    }
 
-    for (const item of episodeStillItems) {
-      if (!item.stillUrl && fallbackStillW780) {
-        item.stillUrl = fallbackStillW780;
+    const officialSeasons = showMeta.seasons || [];
+    let mappedSeason = 1;
+    if (mediaType === 'tv') {
+      if (officialSeasons.length > 0) {
+        const hasReq = officialSeasons.some((s) => s.seasonNumber === reqSeasonInt);
+        mappedSeason = hasReq ? reqSeasonInt : officialSeasons[0].seasonNumber;
+      } else {
+        mappedSeason = reqSeasonInt;
+      }
+    }
+
+    const activeSeasonObj =
+      officialSeasons.find((s) => s.seasonNumber === mappedSeason) || null;
+
+    let seasonData = null;
+    if (mediaType === 'tv' && (needFull || !activeSeasonObj?.posterUrl)) {
+      seasonData =
+        (await fetchJsonWithTimeout(
+          `${TMDB_BASE}/tv/${tmdbId}/season/${mappedSeason}?api_key=${encodeURIComponent(
+            tmdbKey,
+          )}&language=ru-RU`,
+          4500,
+        )) ||
+        (await fetchJsonWithTimeout(
+          `${TMDB_BASE}/tv/${tmdbId}/season/${mappedSeason}?api_key=${encodeURIComponent(
+            tmdbKey,
+          )}&language=en-US`,
+          4500,
+        ));
+    }
+
+    // 1. Official TMDB Season Poster (w780):
+    //    GET /3/tv/{tmdbId}/season/{seasonNumber} -> season.poster_path (fallback main tv.poster_path)
+    const posterUrl = ensureTmdbUrl(
+      (seasonData?.poster_path ? `${TMDB_IMG_W780}${seasonData.poster_path}` : '') ||
+        activeSeasonObj?.posterUrl ||
+        showMeta.seriesPosterUrl ||
+        '',
+    );
+
+    // 2. Strictly TMDB Wallpaper (ZERO Fanart.tv backdrops, NEVER still_path):
+    //    - Season 1: ALWAYS official primary tv.backdrop_path (cleanWallpapers[0])
+    //    - Season 2+: next unique textless 4K/FullHD TMDB backdrop (cleanWallpapers[(season - 1) % len])
+    const cleanWallpapers = showMeta.cleanWallpapers || [];
+    const chosenIndex = Math.max(0, reqSeasonInt - 1);
+    const chosenWp =
+      cleanWallpapers.length > 0
+        ? cleanWallpapers[chosenIndex % cleanWallpapers.length]
+        : null;
+    const backdropUrl = chosenWp ? ensureTmdbUrl(chosenWp.url) : '';
+    const backdropW1280Url = backdropUrl;
+
+    // 3. Clean Season Episodes (or 1 Full Movie card for MOVIE format)
+    const episodeStillItems = [];
+    if (mediaType === 'movie') {
+      episodeStillItems.push({
+        episodeNumber: 1,
+        title: '1-серия • Толық фильм',
+        stillUrl: backdropUrl || posterUrl,
+        overview: showMeta.overviewRu || showMeta.overviewEn || '',
+        runtime: showMeta.episodeRunTime || 105,
+        voteAverage: showMeta.rating,
+      });
+    } else {
+      const rawEpisodes = Array.isArray(seasonData?.episodes) ? seasonData.episodes : [];
+      for (const ep of rawEpisodes) {
+        if (!ep) continue;
+        const epNum = Number(ep.episode_number || episodeStillItems.length + 1);
+        const stillPath = ep.still_path ? String(ep.still_path).trim() : '';
+        const epVote = Number(ep.vote_average || 0);
+        episodeStillItems.push({
+          episodeNumber: epNum,
+          title: String(ep.name || `${epNum}-серия`).trim(),
+          stillUrl: stillPath
+            ? ensureTmdbUrl(`${TMDB_IMG_W780}${stillPath}`)
+            : backdropUrl,
+          overview: String(ep.overview || '').trim(),
+          runtime: Number(ep.runtime || showMeta.episodeRunTime || 24),
+          voteAverage: epVote > 0 ? Number(epVote.toFixed(1)) : showMeta.rating,
+        });
       }
     }
 
     const episodeStills = episodeStillItems
       .map((item) => item.stillUrl)
       .filter((u) => isTmdbImageUrl(u));
-    const hasTmdbArtwork = isTmdbImageUrl(backdropUrl) || isTmdbImageUrl(posterUrl);
+
+    const logoUrl = ensureOfficialUrl(showMeta.logoUrl || '');
+    const hasTmdbArtwork = isTmdbImageUrl(backdropUrl) && isTmdbImageUrl(posterUrl);
 
     const artworkRecord = {
       cacheSchemaVersion: CACHE_SCHEMA_VERSION,
       fullResolved: needFull,
-      animeId: cleanId,
+      animeId: String(tmdbId),
       tmdbId,
-      tvdbId,
+      tvdbId: showMeta.tvdbId,
       mediaType,
       seasonNumber: mappedSeason,
-      seasonName: cleanSeasonSubtitle(seasonData?.name, mappedSeason),
-      seasonOverview: String(seasonData?.overview || '').trim(),
-      episodeCount: rawEpisodes.length,
-      seasons: [],
-      backdrops: backdropsPool.slice(0, 12),
+      seasonName: activeSeasonObj?.name || cleanSeasonDisplayName(seasonData?.name, mappedSeason),
+      seasonOverview: String(
+        seasonData?.overview ||
+          activeSeasonObj?.overview ||
+          showMeta.overviewRu ||
+          showMeta.overviewEn ||
+          '',
+      ).trim(),
+      episodeCount:
+        mediaType === 'movie'
+          ? 1
+          : episodeStillItems.length > 0
+            ? episodeStillItems.length
+            : activeSeasonObj?.episodeCount || 0,
+      seasons: officialSeasons,
+      backdrops: showMeta.wallpapers.slice(0, 12),
+      backdropIso639: chosenWp ? chosenWp.iso_639_1 : null,
+      backdropWidth: chosenWp ? chosenWp.width : 0,
       tmdbConfirmed: hasTmdbArtwork,
       hasTmdbArtwork,
       logoUrl,
       backdropUrl,
       backdropW1280Url,
       posterUrl,
-      posterW780Url,
-      rating: tmdbRating,
+      posterW780Url: posterUrl,
+      rating: showMeta.rating,
       episodeStills,
       episodeStillItems,
       updatedAt: new Date().toISOString(),
@@ -525,21 +759,6 @@ async function resolveAnimeArtwork({
           const existingDb = state.artworkCache[cacheKey];
           if (!(lightweight && existingDb && isValidCacheEntry(existingDb, { needFull: true }))) {
             state.artworkCache[cacheKey] = artworkRecord;
-          }
-
-          if (Array.isArray(state.animes)) {
-            const idx = state.animes.findIndex((a) => String(a.id) === cleanId);
-            if (idx >= 0) {
-              if (posterUrl) state.animes[idx].posterUrl = posterUrl;
-              if (backdropUrl) {
-                state.animes[idx].coverUrl = backdropUrl;
-                state.animes[idx].backdropUrl = backdropUrl;
-              }
-              state.animes[idx].logoUrl = logoUrl || '';
-              if (episodeStills.length > 0) {
-                state.animes[idx].episodeStills = episodeStills;
-              }
-            }
           }
         });
       }
@@ -569,11 +788,13 @@ async function resolveBatchAnimeArtwork({
   const seen = new Set();
   for (const raw of items) {
     if (!raw || typeof raw !== 'object') continue;
-    const id = String(raw.id || raw.animeId || '').trim();
-    if (!isValidAnilistId(id) || seen.has(id)) continue;
+    const id = String(raw.id || raw.tmdbId || raw.animeId || '').trim();
+    if (!isValidTmdbId(id) || seen.has(id)) continue;
     seen.add(id);
-    const titles = [raw.romajiTitle, raw.englishTitle, raw.title].filter(Boolean);
-    uniqueItems.push({ id, titles });
+    uniqueItems.push({
+      id,
+      mediaType: raw.mediaType === 'movie' || raw.format === 'MOVIE' ? 'movie' : null,
+    });
   }
 
   const resultsMap = {};
@@ -586,7 +807,7 @@ async function resolveBatchAnimeArtwork({
           db,
           mutateDb,
           animeId: entry.id,
-          queryTitles: entry.titles,
+          mediaType: entry.mediaType,
           lightweight,
         }).then((art) => ({ id: entry.id, art })),
       ),
@@ -602,8 +823,14 @@ async function resolveBatchAnimeArtwork({
 }
 
 module.exports = {
+  isValidTmdbId,
+  isJapaneseTmdbMedia,
   isTmdbImageUrl,
-  isFanartLogoUrl,
+  isFanartImageUrl,
+  isOfficialTmdbOrFanartUrl,
+  ensureTmdbUrl,
+  ensureOfficialUrl,
+  fetchShowMeta,
   resolveAnimeArtwork,
   resolveBatchAnimeArtwork,
 };

@@ -21,6 +21,8 @@ import '../data/watch_history_state.dart';
 import '../models/anime_model.dart';
 import '../utils/platform_layout.dart';
 import '../utils/web_fullscreen.dart';
+import '../widgets/kodik_embed_player.dart';
+import '../widgets/profile_drawer_overlay.dart';
 import '../widgets/ui_state_widgets.dart';
 
 /// Плеер экраны белсенді екенін білдіретін жаһандық флаг (телефон жақтауын айналып өту үшін)
@@ -139,6 +141,8 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
   String _selectedDubName = 'AniLibria';
   AudioSourceType _selectedAudioSource = AudioSourceType.anilibriaRussian;
   List<DubTrackOption> _availableDubs = [];
+  List<KodikStudioOption> _kodikStudios = const [];
+  KodikStudioOption? _activeKodikStudio;
   final Map<String, StreamResult> _availableStreams = {};
   final Map<AudioSourceType, EpisodeStreamResult> _availableSources = {};
   final Set<String> _probedUnavailableSourceIds = {};
@@ -168,6 +172,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
   bool _isEpisodePanelVisible = false;
   bool _hasHandledEpisodeEnd = false;
   bool _hasSkippedOpening = false;
+  SkipTimesData? _skipTimes;
   VoidCallback? _removeWebFullscreenListener;
   final FocusNode _keyboardFocusNode = FocusNode();
 
@@ -210,7 +215,58 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       });
     }
     WakelockPlus.enable();
+    ProfileDrawerOverlay.extraStudiosKodikNotifier
+        .addListener(_onKodikPreferenceChanged);
+    unawaited(ProfileDrawerOverlay.ensureKodikPrefLoaded());
     _initAndLoadEpisode();
+  }
+
+  void _onKodikPreferenceChanged() {
+    if (!mounted) return;
+    final bool enabled = ProfileDrawerOverlay.extraStudiosKodikNotifier.value;
+    if (!enabled) {
+      final bool wasWatchingKodik = _activeKodikStudio != null;
+      setState(() {
+        _kodikStudios = const [];
+        _activeKodikStudio = null;
+      });
+      if (wasWatchingKodik) {
+        if (_availableDubs.isNotEmpty) {
+          unawaited(_switchToDub(_availableDubs.first));
+        } else {
+          setState(() {
+            _errorMessage = AppLocalizations.t('player_episode_unavailable');
+            _showControls = true;
+          });
+        }
+      }
+      return;
+    }
+    // Kodik жаңа ғана қосылды -> ағымдағы серияның студияларын дереу жүктеу
+    unawaited(_refreshKodikStudiosForCurrentEpisode());
+  }
+
+  Future<void> _refreshKodikStudiosForCurrentEpisode() async {
+    final AnimeModel? anime = _resolvedAnime ?? widget.anime;
+    if (anime == null || !ApiService.isValidAnilistId(anime.id)) return;
+    final int token = _activeLoadToken;
+    final bundle = await VideoRepository.fetchEpisodeStreams(
+      anime,
+      _currentEpisodeNumber,
+      includeKodik: true,
+    );
+    if (!mounted || token != _activeLoadToken) return;
+    setState(() {
+      _kodikStudios = bundle.kodikStudios;
+      if (_availableDubs.isEmpty && bundle.tracks.isNotEmpty) {
+        _availableDubs = bundle.tracks;
+      }
+    });
+    if (_videoController == null &&
+        _activeKodikStudio == null &&
+        bundle.kodikStudios.isNotEmpty) {
+      await _switchToKodikStudio(bundle.kodikStudios.first);
+    }
   }
 
   @override
@@ -407,6 +463,8 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
 
   @override
   void dispose() {
+    ProfileDrawerOverlay.extraStudiosKodikNotifier
+        .removeListener(_onKodikPreferenceChanged);
     _saveCurrentWatchProgress();
     _historySaveTimer?.cancel();
     _historySaveTimer = null;
@@ -611,6 +669,10 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     _activeSearchToken = searchToken;
     _hideControlsTimer?.cancel();
 
+    final String? previousKodikStudioId = _activeKodikStudio?.id;
+    final String previousNativeDubId =
+        _activeKodikStudio == null ? _selectedAudioSourceId : '';
+
     setState(() {
       _currentEpisodeNumber = episodeNumber;
       final matchedEp = _episodes
@@ -626,6 +688,8 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
         );
       }
       _availableDubs = [];
+      _kodikStudios = const [];
+      _activeKodikStudio = null;
       _availableStreams.clear();
       _availableSources.clear();
       _probedUnavailableSourceIds.clear();
@@ -641,6 +705,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       _errorMessage = null;
       _hasHandledEpisodeEnd = false;
       _hasSkippedOpening = false;
+      _skipTimes = null;
       _isEpisodePanelVisible = false;
       _showControls = true;
     });
@@ -652,7 +717,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       if (_isLoadingStream) {
         setState(() {
           _isLoadingStream = false;
-          _errorMessage = 'Бұл аниме әзірге қолжетімсіз';
+          _errorMessage = AppLocalizations.t('player_episode_unavailable');
           _showControls = true;
         });
       }
@@ -683,11 +748,14 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       _totalSearchTimer?.cancel();
       setState(() {
         _isLoadingStream = false;
-        _errorMessage = 'Бұл аниме әзірге қолжетімсіз';
+        _errorMessage = AppLocalizations.t('player_episode_unavailable');
         _showControls = true;
       });
       return;
     }
+
+    // AniSkip API v2 (Опенинг/Эндинг уақыттарын бөлек артқы планда жүктеу)
+    unawaited(_loadSkipTimes(animeId, episodeNumber, loadToken));
 
     final String primaryTitle = (anime != null && anime.englishTitle.isNotEmpty)
         ? anime.englishTitle
@@ -702,21 +770,24 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
         : widget.originalTitle;
 
     try {
-      // 1. Пайдаланушының осы аниме үшін (WatchHistoryState / PreferredAudioStorage) таңдаулы дыбыстамасын анықтау
+      await ProfileDrawerOverlay.ensureKodikPrefLoaded();
+      final bool kodikEnabled =
+          ProfileDrawerOverlay.extraStudiosKodikNotifier.value;
+
+      // 1. Пайдаланушының осы аниме үшін таңдаулы дыбыстамасын анықтау
       final String? historyVoiceover =
           watchHistoryState.getProgress(animeId)?.selectedVoiceover;
       final String? perAnimePref =
           await PreferredAudioStorage.getPreferredAudioForAnime(animeId);
       final String? globalPref =
           await PreferredAudioStorage.getGlobalPreferredAudio();
-      final String rawPreferred = historyVoiceover ??
-          perAnimePref ??
-          globalPref ??
-          'anilibria_ru';
+      final String rawPreferred = previousNativeDubId.isNotEmpty
+          ? previousNativeDubId
+          : (historyVoiceover ?? perAnimePref ?? globalPref ?? 'anilibria_ru');
       final String preferredSourceId =
-          AudioSourceRegistry.getById(rawPreferred)?.id ?? 'anilibria_ru';
+          AudioSourceRegistry.getById(rawPreferred)?.id ?? rawPreferred;
 
-      // 2. Тек `anilistId` және `anime_mapping.json` (`verified` / `auto` / `none`) ережесімен ағынды алу
+      // 2. Бірыңғай `/api/animes/:anilistId/streams` арқылы осы серияда НАҚТЫ БАР тректерді ғана алу
       final AnimeModel targetLookupAnime = anime ??
           AnimeModel(
             id: animeId,
@@ -727,47 +798,12 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
             coverUrl: widget.thumbnailUrl,
           );
 
-      void applyBackgroundDubs(List<DubTrackOption> allDubs) {
-        if (!mounted ||
-            loadToken != _activeLoadToken ||
-            searchToken.isCancelled ||
-            allDubs.isEmpty) {
-          return;
-        }
-        setState(() {
-          _availableDubs = allDubs;
-          for (final dub in allDubs) {
-            if (!dub.hasStream) continue;
-            final res = dub.toStreamResult();
-            _availableStreams[dub.id] = res;
-            _sourceResults[dub.id] = res;
-            final legacyType = AudioSourceType.fromId(dub.id);
-            if (legacyType != null) {
-              _availableSources[legacyType] = EpisodeStreamResult(
-                sourceId: dub.id,
-                sourceType: legacyType,
-                url: res.preferredUrl ?? res.url,
-                qualities: res.qualities,
-                audioSources: res.audioSources,
-                subtitles: res.subtitles,
-                headers: res.headers,
-                opStart: res.opStart,
-                opEnd: res.opEnd,
-                isAnimeFound: true,
-                isFallbackStream: false,
-              );
-            }
-          }
-        });
-      }
-
-      final DubTrackOption? firstFastDub =
-          await VideoRepository.fetchFirstPlayableDubFast(
+      final EpisodeStreamsBundle bundle =
+          await VideoRepository.fetchEpisodeStreams(
         targetLookupAnime,
         episodeNumber,
-        preferredSourceId: preferredSourceId,
+        includeKodik: kodikEnabled,
         cancelToken: searchToken,
-        onAllDubsReady: applyBackgroundDubs,
       );
 
       if (!mounted ||
@@ -776,20 +812,73 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
         return;
       }
 
-      if (firstFastDub == null || !firstFastDub.hasStream) {
-        // Қатаң ойнату ережесі: status == "none" немесе расталған сілтеме жоқ -> бөтен аниме ашпау!
+      final List<DubTrackOption> readyTracks =
+          bundle.tracks.where((d) => d.hasStream).toList();
+      final List<KodikStudioOption> readyKodik =
+          kodikEnabled ? bundle.kodikStudios : const [];
+
+      setState(() {
+        _availableDubs = readyTracks;
+        _kodikStudios = readyKodik;
+        for (final dub in readyTracks) {
+          final res = dub.toStreamResult();
+          _availableStreams[dub.id] = res;
+          _sourceResults[dub.id] = res;
+          final legacyType = AudioSourceType.fromId(dub.id);
+          if (legacyType != null) {
+            _availableSources[legacyType] = EpisodeStreamResult(
+              sourceId: dub.id,
+              sourceType: legacyType,
+              url: res.preferredUrl ?? res.url,
+              qualities: res.qualities,
+              audioSources: res.audioSources,
+              subtitles: res.subtitles,
+              headers: res.headers,
+              opStart: res.opStart,
+              opEnd: res.opEnd,
+              isAnimeFound: true,
+              isFallbackStream: false,
+            );
+          }
+        }
+      });
+
+      // Егер пайдаланушы бұрын Kodik студиясын көріп отырса және келесі серияда сол студия бар болса — жалғастыру
+      if (kodikEnabled &&
+          previousKodikStudioId != null &&
+          readyKodik.isNotEmpty) {
+        final matchedKodik = readyKodik
+            .where((k) => k.id == previousKodikStudioId)
+            .firstOrNull;
+        if (matchedKodik != null) {
+          _totalSearchTimer?.cancel();
+          await _switchToKodikStudio(matchedKodik);
+          return;
+        }
+      }
+
+      if (readyTracks.isEmpty) {
+        if (kodikEnabled && readyKodik.isNotEmpty) {
+          _totalSearchTimer?.cancel();
+          await _switchToKodikStudio(readyKodik.first);
+          return;
+        }
         _totalSearchTimer?.cancel();
         setState(() {
           _isLoadingStream = false;
-          _errorMessage = 'Бұл аниме әзірге қолжетімсіз';
+          _errorMessage = AppLocalizations.t('player_episode_unavailable');
           _showControls = true;
         });
         return;
       }
 
-      if (_availableDubs.isEmpty) {
-        _availableDubs = [firstFastDub];
-      }
+      // Бұрын таңдап тұрған озвучка келесі серияда бар болса — соны автоматты түрде жалғастыру
+      final DubTrackOption firstFastDub = readyTracks
+              .where((d) => d.id == preferredSourceId)
+              .firstOrNull ??
+          readyTracks.where((d) => d.language == 'ru').firstOrNull ??
+          readyTracks.first;
+
       final StreamResult chosenResult = firstFastDub.toStreamResult();
       _availableStreams[firstFastDub.id] = chosenResult;
       _sourceResults[firstFastDub.id] = chosenResult;
@@ -801,7 +890,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
         _totalSearchTimer?.cancel();
         setState(() {
           _isLoadingStream = false;
-          _errorMessage = 'Бұл аниме әзірге қолжетімсіз';
+          _errorMessage = AppLocalizations.t('player_episode_unavailable');
           _showControls = true;
         });
         return;
@@ -875,16 +964,19 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       if (!mounted || loadToken != _activeLoadToken) return;
       setState(() {
         _isLoadingStream = false;
-        _errorMessage = 'Бұл аниме әзірге қолжетімсіз';
+        _errorMessage = AppLocalizations.t('player_episode_unavailable');
         _showControls = true;
       });
     } finally {
       if (loadToken == _activeLoadToken) {
         _totalSearchTimer?.cancel();
-        if (mounted && _isLoadingStream && _videoController == null) {
+        if (mounted &&
+            _isLoadingStream &&
+            _videoController == null &&
+            _activeKodikStudio == null) {
           setState(() {
             _isLoadingStream = false;
-            _errorMessage ??= 'Бұл аниме әзірге қолжетімсіз';
+            _errorMessage ??= AppLocalizations.t('player_episode_unavailable');
             _showControls = true;
           });
         }
@@ -924,99 +1016,34 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     return rawHeaders;
   }
 
-  List<DubTrackOption> _canonicalDubOptions() {
-    DubTrackOption buildCanonical({
-      required String id,
-      required String name,
-      required String language,
-      required String kind,
-      required String flagEmoji,
-    }) {
-      final DubTrackOption? fromList = _availableDubs
-          .where((d) => AudioSourceRegistry.getById(d.id)?.id == id && d.hasStream)
-          .firstOrNull;
-      final StreamResult? cachedStream = _availableStreams[id];
+  /// Осы аниме мен серияда НАҚТЫ БАР дыбыстамалар ғана (қатты жазылған бос опцияларсыз!)
+  List<DubTrackOption> _availableDubOptions() {
+    return _availableDubs.where((d) => d.hasStream).toList(growable: false);
+  }
 
-      if (fromList != null) {
-        return DubTrackOption(
-          id: id,
-          name: name,
-          language: language,
-          kind: kind,
-          flagEmoji: flagEmoji,
-          videoUrl: fromList.videoUrl,
-          qualities: fromList.qualities,
-          subtitles: fromList.subtitles,
-          headers: fromList.headers,
-          opStart: fromList.opStart,
-          opEnd: fromList.opEnd,
-          edStart: fromList.edStart,
-          isCustom: fromList.isCustom,
-          isDirectSource: true,
-        );
-      }
+  /// Kodik студиясына ауысу (нативті контроллерді босатып, sandboxed iframe/WebView ашу)
+  Future<void> _switchToKodikStudio(KodikStudioOption studio) async {
+    final currentController = _videoController;
+    _videoController = null;
+    currentController?.removeListener(_onVideoListener);
+    await currentController?.dispose();
 
-      if (cachedStream != null && cachedStream.hasStream) {
-        final String url = cachedStream.preferredUrl ?? cachedStream.url ?? '';
-        return DubTrackOption(
-          id: id,
-          name: name,
-          language: language,
-          kind: kind,
-          flagEmoji: flagEmoji,
-          videoUrl: url,
-          qualities: cachedStream.qualities,
-          subtitles: cachedStream.subtitles,
-          headers: cachedStream.headers,
-          opStart: cachedStream.opStart,
-          opEnd: cachedStream.opEnd,
-          edStart: cachedStream.edStart,
-          isDirectSource: true,
-        );
-      }
-
-      return DubTrackOption(
-        id: id,
-        name: name,
-        language: language,
-        kind: kind,
-        flagEmoji: flagEmoji,
-        videoUrl: '',
-        qualities: const {},
-        isDirectSource: false,
-      );
-    }
-
-    return [
-      buildCanonical(
-        id: 'anilibria_ru',
-        name: 'AniLibria',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
+    if (!mounted) return;
+    setState(() {
+      _activeKodikStudio = studio;
+      _selectedAudioSourceId = studio.id;
+      _selectedDubName = studio.studio;
+      _isLoadingStream = false;
+      _isSwitchingStream = false;
+      _errorMessage = null;
+      _showControls = true;
+    });
+    _showSnack(
+      AppLocalizations.tp(
+        'player_playing_source',
+        {'source': 'Kodik • ${studio.studio}'},
       ),
-      buildCanonical(
-        id: 'animevost_ru',
-        name: 'AnimeVost',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-      ),
-      buildCanonical(
-        id: 'dreamcast_ru',
-        name: 'Dream Cast',
-        language: 'ru',
-        kind: 'dub',
-        flagEmoji: '🇷🇺',
-      ),
-      buildCanonical(
-        id: 'original_sub',
-        name: 'Оригинал (Жапонша)',
-        language: 'ja',
-        kind: 'sub',
-        flagEmoji: '🇯🇵',
-      ),
-    ];
+    );
   }
 
   Future<void> _initializeControllerWithUrl(
@@ -1108,7 +1135,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
   Future<void> _switchToDub(DubTrackOption dub) async {
     final String targetDubId =
         AudioSourceRegistry.getById(dub.id)?.id ?? dub.id;
-    if (targetDubId == _selectedAudioSourceId) {
+    if (targetDubId == _selectedAudioSourceId && _activeKodikStudio == null) {
       return;
     }
 
@@ -1131,59 +1158,17 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
         targetStream.preferredUrl ??
         dub.videoUrl;
 
-    final int loadToken = ++_activeLoadToken;
-
-    // On-demand жүктеу: егер бұл дыбыстама әлі жүктелмеген болса (мысалы, Оригинал/English Dub)
     if (targetUrl.isEmpty) {
-      final AudioSource? source = AudioSourceRegistry.getById(targetDubId);
-      final AnimeModel? lookupAnime = _resolvedAnime ?? widget.anime;
-
-      if (source != null &&
-          lookupAnime != null &&
-          ApiService.isValidAnilistId(lookupAnime.id)) {
-        setState(() {
-          _isSwitchingStream = true;
-          _switchingStatusText = AppLocalizations.tp(
-            'player_switching_to',
-            {'target': dub.name},
-          );
-        });
-        try {
-          final fetched = await source
-              .fetchStream(
-                lookupAnime,
-                _currentEpisodeNumber,
-                cancelToken: VideoSearchToken(
-                  totalTimeout: const Duration(seconds: 14),
-                ),
-              )
-              .timeout(const Duration(seconds: 14), onTimeout: () => null);
-          if (!mounted || loadToken != _activeLoadToken) return;
-          if (fetched != null && fetched.hasStream && !fetched.isBlockedByRegion) {
-            targetStream = fetched;
-            _availableStreams[targetDubId] = fetched;
-            targetQuality = fetched.pickClosestQuality(_selectedQuality);
-            targetUrl = (targetQuality != null
-                    ? fetched.qualities[targetQuality]
-                    : null) ??
-                fetched.preferredUrl ??
-                fetched.url ??
-                '';
-          }
-        } catch (_) {}
+      if (mounted) {
+        _showSnack(
+          AppLocalizations.tp('player_dub_not_found', {'dub': dub.name}),
+        );
       }
-
-      if (targetUrl.isEmpty) {
-        if (mounted) {
-          setState(() {
-            _isSwitchingStream = false;
-          });
-          _showSnack('Бұл серияға «${dub.name}» табылмады');
-        }
-        return;
-      }
+      return;
     }
 
+    final int loadToken = ++_activeLoadToken;
+    final KodikStudioOption? prevKodikStudio = _activeKodikStudio;
     final String prevSourceId = _selectedAudioSourceId;
     final String prevDubName = _selectedDubName;
     final AudioSourceType prevAudioType = _selectedAudioSource;
@@ -1192,6 +1177,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     final SubtitleTrackInfo? prevSubtitle = _selectedSubtitle;
 
     setState(() {
+      _activeKodikStudio = null;
       _selectedAudioSourceId = targetDubId;
       _selectedDubName = dub.name;
       _selectedAudioSource =
@@ -1295,6 +1281,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       await newController.dispose();
       if (!mounted || loadToken != _activeLoadToken) return;
       setState(() {
+        _activeKodikStudio = prevKodikStudio;
         _selectedAudioSourceId = prevSourceId;
         _selectedDubName = prevDubName;
         _selectedAudioSource = prevAudioType;
@@ -1306,7 +1293,9 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
       if (prevSubtitle != null) {
         _loadVttSubtitles(prevSubtitle, prevStreamResult.headers);
       }
-      _showSnack('${dub.name} жүктелмеді, алдыңғы ағын сақталды');
+      _showSnack(
+        AppLocalizations.tp('player_dub_kept_prev', {'dub': dub.name}),
+      );
     }
   }
 
@@ -1643,41 +1632,72 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     return _episodes.any((e) => e.number == nextNumber);
   }
 
+  Future<void> _loadSkipTimes(
+    String animeId,
+    int episodeNumber,
+    int loadToken,
+  ) async {
+    final skipData = await ApiService.fetchEpisodeSkipTimes(
+      animeId: animeId,
+      episodeNumber: episodeNumber,
+    );
+    if (!mounted || loadToken != _activeLoadToken) return;
+    _skipTimes = skipData;
+    _syncPlaybackNotifier(_videoController, force: true);
+  }
+
+  bool get _hasExactOpeningInterval {
+    if (_skipTimes?.hasOp == true) return true;
+    final int? s = _streamResult.opStart;
+    final int? e = _streamResult.opEnd;
+    return s != null && e != null && e > s;
+  }
+
   bool get _isOpeningActive {
     if (_hasSkippedOpening) return false;
     final ctrl = _videoController;
     if (ctrl == null || !ctrl.value.isInitialized || !ctrl.value.isPlaying) {
       return false;
     }
-    final int posSec = ctrl.value.position.inSeconds;
+    final double posSec = ctrl.value.position.inMilliseconds / 1000.0;
     final int durSec = ctrl.value.duration.inSeconds;
     if (durSec <= 0) return false;
 
-    final int start = _streamResult.opStart ?? 30;
-    final int end = _streamResult.opEnd ?? 180;
-
-    if (end > start && posSec >= start && posSec <= end) {
-      return true;
+    if (_skipTimes?.hasOp == true) {
+      return posSec >= _skipTimes!.opStart! && posSec <= _skipTimes!.opEnd!;
     }
-    return false;
+    if (_streamResult.opStart != null &&
+        _streamResult.opEnd != null &&
+        _streamResult.opEnd! > _streamResult.opStart!) {
+      return posSec >= _streamResult.opStart! && posSec <= _streamResult.opEnd!;
+    }
+
+    // Резерв: AniSkip дерегі болмаса, 0:30–2:30 аралығында +85 сек батырмасы
+    return posSec >= 30.0 && posSec <= 150.0;
   }
 
   Future<void> _skipOpening() async {
     final ctrl = _videoController;
     if (ctrl == null || !ctrl.value.isInitialized) return;
     final Duration maxDur = ctrl.value.duration;
-    final Duration rawTarget =
-        ctrl.value.position + const Duration(seconds: 85);
+
+    final Duration rawTarget;
+    if (_skipTimes?.hasOp == true) {
+      rawTarget = Duration(milliseconds: (_skipTimes!.opEnd! * 1000).round());
+    } else if (_streamResult.opEnd != null &&
+        _streamResult.opEnd! > ctrl.value.position.inSeconds) {
+      rawTarget = Duration(seconds: _streamResult.opEnd!);
+    } else {
+      rawTarget = ctrl.value.position + const Duration(seconds: 85);
+    }
+
     final Duration target =
         (maxDur > Duration.zero && rawTarget > maxDur) ? maxDur : rawTarget;
     await ctrl.seekTo(target);
     _lastKnownPosition = target;
+    _hasSkippedOpening = true;
     _syncPlaybackNotifier(ctrl, force: true);
     _saveCurrentWatchProgress();
-    if (!mounted) return;
-    setState(() {
-      _hasSkippedOpening = true;
-    });
   }
 
   bool get _isEndingActive {
@@ -1687,6 +1707,13 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     final duration = ctrl.value.duration;
     final position = ctrl.value.position;
     if (duration <= Duration.zero) return false;
+
+    final double posSec = position.inMilliseconds / 1000.0;
+    if (_skipTimes?.hasEd == true &&
+        posSec >= _skipTimes!.edStart! &&
+        posSec <= _skipTimes!.edEnd!) {
+      return true;
+    }
 
     final int remainingSec = (duration - position).inSeconds;
     return remainingSec <= 10;
@@ -1776,7 +1803,9 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
               ),
               const SizedBox(width: 6),
               Text(
-                AppLocalizations.t('player_skip_opening_85'),
+                _hasExactOpeningInterval
+                    ? '${AppLocalizations.t('player_skip_opening')} ⏭'
+                    : AppLocalizations.t('player_skip_opening_85'),
                 style: GoogleFonts.lato(
                   color: Colors.white,
                   fontSize: 12.5,
@@ -1799,6 +1828,10 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     final Duration position = (ctrl != null && ctrl.value.isInitialized)
         ? ctrl.value.position
         : Duration.zero;
+    final double posSec = position.inMilliseconds / 1000.0;
+    final bool inAniSkipEnding = _skipTimes?.hasEd == true &&
+        posSec >= _skipTimes!.edStart! &&
+        posSec <= _skipTimes!.edEnd!;
     final int remainingSec = (duration - position).inSeconds.clamp(1, 10);
 
     return Material(
@@ -1833,10 +1866,12 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
               ),
               const SizedBox(width: 6),
               Text(
-                AppLocalizations.tp(
-                  'player_next_episode_countdown',
-                  {'sec': '$remainingSec'},
-                ),
+                inAniSkipEnding
+                    ? '${AppLocalizations.t('player_next_episode_btn')} ⏭'
+                    : AppLocalizations.tp(
+                        'player_next_episode_countdown',
+                        {'sec': '$remainingSec'},
+                      ),
                 style: GoogleFonts.lato(
                   color: Colors.white,
                   fontSize: 12.5,
@@ -2099,103 +2134,220 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     ).whenComplete(_startAutoHideTimer);
   }
 
-  /// Қатаң 3 негізгі дыбыстама тізімі: AniLibria, Оригинал (Жапонша), English Dub
+  /// Осы аниме мен серияда НАҚТЫ БАР дыбыстамалар + (қосылған болса) Kodik студиялары
   Widget _buildVoiceoverListColumn(BuildContext sheetContext) {
     final sheetTheme = Theme.of(sheetContext);
     final sheetColors = AppColors.of(sheetContext);
-    final List<DubTrackOption> dubOptions = _canonicalDubOptions();
+    final List<DubTrackOption> dubOptions = _availableDubOptions();
+    final bool showKodik = ProfileDrawerOverlay.extraStudiosKodikNotifier.value &&
+        _kodikStudios.isNotEmpty;
+
+    if (dubOptions.isEmpty && !showKodik) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          AppLocalizations.t('player_episode_unavailable'),
+          style: GoogleFonts.lato(
+            color: sheetColors.secondaryText,
+            fontSize: 13,
+          ),
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: dubOptions.map((dub) {
-        final bool isSelected = dub.id == _selectedAudioSourceId;
-        final qKeys = dub.qualities.keys.toList();
-        final String badge = dub.hasStream
-            ? (qKeys.isNotEmpty
-                ? '${dub.language.toUpperCase()} • ${qKeys.take(3).join(', ')}'
-                : '${dub.language.toUpperCase()} • ${dub.kind}')
-            : '${dub.language.toUpperCase()} • ${dub.kind}';
+      children: [
+        ...dubOptions.map((dub) {
+          final bool isSelected =
+              _activeKodikStudio == null && dub.id == _selectedAudioSourceId;
+          final qKeys = dub.qualities.keys.toList();
+          final String badge = qKeys.isNotEmpty
+              ? '${dub.language.toUpperCase()} • ${qKeys.take(3).join(', ')}'
+              : '${dub.language.toUpperCase()} • ${dub.kind}';
 
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8.0),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: isSelected
-                ? null
-                : () {
-                    Navigator.of(sheetContext).pop();
-                    _switchToDub(dub);
-                  },
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? AppColors.accentBtn.withValues(alpha: 0.18)
-                    : sheetColors.secondarySurface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8.0),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: isSelected
+                  ? null
+                  : () {
+                      Navigator.of(sheetContext).pop();
+                      _switchToDub(dub);
+                    },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
                   color: isSelected
-                      ? AppColors.accentBtn
-                      : sheetColors.border.withValues(alpha: 0.6),
-                  width: isSelected ? 1.5 : 1.0,
+                      ? AppColors.accentBtn.withValues(alpha: 0.18)
+                      : sheetColors.secondarySurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isSelected
+                        ? AppColors.accentBtn
+                        : sheetColors.border.withValues(alpha: 0.6),
+                    width: isSelected ? 1.5 : 1.0,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      dub.flagEmoji,
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            dub.name,
+                            style: GoogleFonts.lato(
+                              color: sheetTheme.colorScheme.onSurface,
+                              fontSize: 13.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            badge,
+                            style: GoogleFonts.lato(
+                              color: AppColors.accentBtn,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isSelected)
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        color: AppColors.accentBtn,
+                        size: 20,
+                      )
+                    else
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: sheetColors.secondaryText,
+                        size: 20,
+                      ),
+                  ],
                 ),
               ),
-              child: Row(
-                children: [
-                  Text(
-                    dub.flagEmoji,
-                    style: const TextStyle(fontSize: 16),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          dub.name,
-                          style: GoogleFonts.lato(
-                            color: sheetTheme.colorScheme.onSurface,
-                            fontSize: 13.5,
-                            fontWeight: isSelected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          badge,
-                          style: GoogleFonts.lato(
-                            color: dub.hasStream
-                                ? AppColors.accentBtn
-                                : sheetColors.secondaryText,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (isSelected)
-                    const Icon(
-                      Icons.check_circle_rounded,
-                      color: AppColors.accentBtn,
-                      size: 20,
-                    )
-                  else
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      color: sheetColors.secondaryText,
-                      size: 20,
-                    ),
-                ],
-              ),
             ),
+          );
+        }),
+        if (showKodik) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Icon(
+                Icons.layers_outlined,
+                color: Color(0xFF910029),
+                size: 15,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                AppLocalizations.t('player_kodik_studios_header'),
+                style: GoogleFonts.lato(
+                  color: sheetColors.secondaryText,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ],
           ),
-        );
-      }).toList(),
+          const SizedBox(height: 8),
+          ..._kodikStudios.map((studio) {
+            final bool isSelected = _activeKodikStudio?.id == studio.id;
+            final String typeTag = studio.type == 'subtitles'
+                ? AppLocalizations.t('player_kodik_sub_tag')
+                : AppLocalizations.t('player_kodik_voice_tag');
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8.0),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: isSelected
+                    ? null
+                    : () {
+                        Navigator.of(sheetContext).pop();
+                        _switchToKodikStudio(studio);
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? AppColors.accentBtn.withValues(alpha: 0.18)
+                        : sheetColors.secondarySurface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isSelected
+                          ? AppColors.accentBtn
+                          : sheetColors.border.withValues(alpha: 0.6),
+                      width: isSelected ? 1.5 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Text('🎬', style: TextStyle(fontSize: 15)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              studio.studio,
+                              style: GoogleFonts.lato(
+                                color: sheetTheme.colorScheme.onSurface,
+                                fontSize: 13.5,
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Kodik • $typeTag',
+                              style: GoogleFonts.lato(
+                                color: sheetColors.secondaryText,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (isSelected)
+                        const Icon(
+                          Icons.check_circle_rounded,
+                          color: AppColors.accentBtn,
+                          size: 20,
+                        )
+                      else
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: sheetColors.secondaryText,
+                          size: 20,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ],
     );
   }
 
@@ -2345,33 +2497,103 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            // 1. Видео қабаты (BoxFit.contain)
+                            // 1. Видео қабаты (Kodik sandboxed iframe/WebView немесе нативті VideoPlayer)
                             Positioned.fill(
                               child: ColoredBox(
                                 color: AppColors.background,
-                                child: Center(
-                                  child: AspectRatio(
-                                    aspectRatio: videoAspectRatio,
-                                    child: isReady
-                                        ? FittedBox(
-                                            fit: BoxFit.contain,
-                                            child: SizedBox(
-                                              width: ctrl.value.size.width > 0
-                                                  ? ctrl.value.size.width
-                                                  : 16,
-                                              height: ctrl.value.size.height > 0
-                                                  ? ctrl.value.size.height
-                                                  : 9,
-                                              child: VideoPlayer(ctrl),
-                                            ),
-                                          )
-                                        : const ColoredBox(
-                                            color: AppColors.background,
+                                child: _activeKodikStudio != null
+                                    ? KodikEmbedPlayer(
+                                        embedUrl: _activeKodikStudio!.embedUrl,
+                                        studioName: _activeKodikStudio!.studio,
+                                      )
+                                    : Center(
+                                        child: AspectRatio(
+                                          aspectRatio: videoAspectRatio,
+                                          child: isReady
+                                              ? FittedBox(
+                                                  fit: BoxFit.contain,
+                                                  child: SizedBox(
+                                                    width: ctrl.value.size
+                                                                .width >
+                                                            0
+                                                        ? ctrl.value.size.width
+                                                        : 16,
+                                                    height: ctrl.value.size
+                                                                .height >
+                                                            0
+                                                        ? ctrl.value.size.height
+                                                        : 9,
+                                                    child: VideoPlayer(ctrl),
+                                                  ),
+                                                )
+                                              : const ColoredBox(
+                                                  color: AppColors.background,
+                                                ),
+                                        ),
+                                      ),
+                              ),
+                            ),
+
+                            // 1b. Kodik режимінде мобильді/толық экранда артқа және дыбыстама таңдау жолағы
+                            if (_activeKodikStudio != null && !dockedDesktop)
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: SafeArea(
+                                  bottom: false,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.black.withValues(alpha: 0.78),
+                                          Colors.transparent,
+                                        ],
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        IconButton(
+                                          onPressed: () =>
+                                              Navigator.of(context).maybePop(),
+                                          icon: const Icon(
+                                            Icons.arrow_back_rounded,
+                                            color: Colors.white,
                                           ),
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            'Kodik • ${_activeKodikStudio!.studio}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: GoogleFonts.lato(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: AppLocalizations.t(
+                                            'player_audio_lang_label',
+                                          ),
+                                          onPressed: _openDubSelectorSheet,
+                                          icon: const Icon(
+                                            Icons.record_voice_over_rounded,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
 
                             // 2. .vtt Субтитр оверлейі (тек ValueListenableBuilder қайта салады)
                             if (isReady)
@@ -2447,28 +2669,29 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
                                 ),
                               ),
 
-                            // 5. Ойыншы басқару элементтері (әрқашан басылатын жоғарғы Stack қабаты)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                ignoring: !controlsVisible,
-                                child: AnimatedOpacity(
-                                  opacity: controlsVisible ? 1.0 : 0.0,
-                                  duration: const Duration(milliseconds: 200),
-                                  child: Listener(
-                                    behavior: HitTestBehavior.translucent,
-                                    onPointerDown: (_) =>
-                                        _startAutoHideTimer(),
-                                    child: _buildControlsOverlay(
-                                      isReady,
-                                      ctrl,
-                                      episodePanelHeight,
-                                      dockedDesktop: dockedDesktop,
-                                      desktopFullscreen: desktopFullscreen,
+                            // 5. Ойыншы басқару элементтері (Kodik iframe режимінде кликтерді бұғаттамау үшін жасырылады)
+                            if (_activeKodikStudio == null)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  ignoring: !controlsVisible,
+                                  child: AnimatedOpacity(
+                                    opacity: controlsVisible ? 1.0 : 0.0,
+                                    duration: const Duration(milliseconds: 200),
+                                    child: Listener(
+                                      behavior: HitTestBehavior.translucent,
+                                      onPointerDown: (_) =>
+                                          _startAutoHideTimer(),
+                                      child: _buildControlsOverlay(
+                                        isReady,
+                                        ctrl,
+                                        episodePanelHeight,
+                                        dockedDesktop: dockedDesktop,
+                                        desktopFullscreen: desktopFullscreen,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
 
                             // 6. Опенингті өткізу / Келесі серия батырмасы
                             if (isReady && !_isLoadingStream)
@@ -2560,7 +2783,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
     if (_isSubmittingReport) return;
     final String cleanId = ((_resolvedAnime ?? widget.anime)?.id ?? '').trim();
     if (!ApiService.isValidAnilistId(cleanId)) {
-      _showSnack('Хабарлама жіберілді');
+      _showSnack(AppLocalizations.t('player_report_sent'));
       return;
     }
     setState(() {
@@ -2573,7 +2796,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
         voiceover: _selectedDubName,
       );
       if (!mounted) return;
-      _showSnack('Хабарлама жіберілді');
+      _showSnack(AppLocalizations.t('player_report_sent'));
     } finally {
       if (mounted) {
         setState(() {
@@ -2795,7 +3018,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    'Қате видео?',
+                    AppLocalizations.t('player_wrong_video'),
                     style: GoogleFonts.lato(
                       color: Colors.white,
                       fontSize: 11,
@@ -3207,8 +3430,9 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: _canonicalDubOptions().map((dub) {
-                      final bool isSelected = dub.id == _selectedAudioSourceId;
+                    children: _availableDubOptions().map((dub) {
+                      final bool isSelected = _activeKodikStudio == null &&
+                          dub.id == _selectedAudioSourceId;
                       return InkWell(
                         borderRadius: BorderRadius.circular(10),
                         onTap: isSelected ? null : () => _switchToDub(dub),
@@ -3260,6 +3484,83 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
                       );
                     }).toList(),
                   ),
+                  if (ProfileDrawerOverlay.extraStudiosKodikNotifier.value &&
+                      _kodikStudios.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.layers_outlined,
+                          color: Color(0xFF910029),
+                          size: 14,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          AppLocalizations.t('player_kodik_studios_header'),
+                          style: GoogleFonts.lato(
+                            color: Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 130),
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: _kodikStudios.map((studio) {
+                            final bool isSelected =
+                                _activeKodikStudio?.id == studio.id;
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: isSelected
+                                  ? null
+                                  : () => _switchToKodikStudio(studio),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? const Color(0xFF910029)
+                                      : const Color(0xFF141418),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? const Color(0xFF910029)
+                                        : Colors.white.withValues(alpha: 0.12),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 165),
+                                  child: Text(
+                                    studio.studio,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.lato(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (qualityKeys.length > 1) ...[
                     const SizedBox(height: 12),
                     Wrap(
@@ -3427,7 +3728,7 @@ class _AnimePlayerScreenState extends State<AnimePlayerScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  '${item.number}-серия',
+                                  AppLocalizations.tp('episode_number', {'num': '${item.number}'}),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: GoogleFonts.lato(

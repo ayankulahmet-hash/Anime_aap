@@ -13,6 +13,14 @@ export '../models/anime_model.dart';
 final ValueNotifier<List<AnimeModel>> savedAnimeNotifier =
     ValueNotifier<List<AnimeModel>>([]);
 
+/// «Таңдаулылар» (жүрекше басылған сүйікті аниме ID-лері) глобал күйі.
+final ValueNotifier<Set<String>> favoriteAnimeIdsNotifier =
+    ValueNotifier<Set<String>>(<String>{});
+
+/// «Таңдаулылар» (толық модельдер кэші — Сақталғандарда болмаса да Таңдаулылар бетінде көрсетілуі үшін).
+final ValueNotifier<Map<String, AnimeModel>> favoriteAnimeModelsNotifier =
+    ValueNotifier<Map<String, AnimeModel>>(<String, AnimeModel>{});
+
 /// Үйлесімділік үшін BookmarkState ChangeNotifier синглтоны
 class BookmarkState extends ChangeNotifier {
   BookmarkState._() {
@@ -35,6 +43,91 @@ final BookmarkState bookmarkState = BookmarkState.instance;
 
 class BookmarkManager {
   static const String _storageKey = 'arigato_saved_bookmarks_v1';
+  static const String _favoritesStorageKey = 'arigato_favorite_anime_ids_v1';
+  static const String _favoriteModelsStorageKey =
+      'arigato_favorite_anime_models_v1';
+
+  static bool isFavorite(String id) {
+    final cleanId = id.trim();
+    if (cleanId.isEmpty) return false;
+    return favoriteAnimeIdsNotifier.value.contains(cleanId);
+  }
+
+  static void toggleFavorite(AnimeModel anime) {
+    final cleanId = anime.id.trim();
+    if (cleanId.isEmpty) return;
+    final next = Set<String>.from(favoriteAnimeIdsNotifier.value);
+    final nextModels =
+        Map<String, AnimeModel>.from(favoriteAnimeModelsNotifier.value);
+    if (next.contains(cleanId)) {
+      next.remove(cleanId);
+      nextModels.remove(cleanId);
+    } else {
+      next.add(cleanId);
+      nextModels[cleanId] = anime;
+    }
+    favoriteAnimeIdsNotifier.value = Set<String>.unmodifiable(next);
+    favoriteAnimeModelsNotifier.value =
+        Map<String, AnimeModel>.unmodifiable(nextModels);
+    unawaited(_persistFavoritesLocal(next, nextModels));
+  }
+
+  static Future<void> _loadFavoritesLocal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString(_favoritesStorageKey);
+      if (raw != null && raw.trim().isNotEmpty) {
+        final dynamic decoded = jsonDecode(raw);
+        if (decoded is List) {
+          final loaded = decoded
+              .map((e) => e.toString().trim())
+              .where((id) => id.isNotEmpty)
+              .toSet();
+          favoriteAnimeIdsNotifier.value = Set<String>.unmodifiable(loaded);
+        }
+      }
+      final String? rawModels = prefs.getString(_favoriteModelsStorageKey);
+      if (rawModels != null && rawModels.trim().isNotEmpty) {
+        final dynamic decodedModels = jsonDecode(rawModels);
+        if (decodedModels is List) {
+          final Map<String, AnimeModel> loadedMap = {};
+          for (final item in decodedModels) {
+            if (item is Map) {
+              try {
+                final model = AnimeModel.fromJson(
+                  Map<String, dynamic>.from(item),
+                );
+                final cid = model.id.trim();
+                if (cid.isNotEmpty) {
+                  loadedMap[cid] = model;
+                }
+              } catch (_) {}
+            }
+          }
+          favoriteAnimeModelsNotifier.value =
+              Map<String, AnimeModel>.unmodifiable(loadedMap);
+        }
+      }
+    } catch (e) {
+      debugPrint('[BookmarkManager] Failed to load favorites: $e');
+    }
+  }
+
+  static Future<void> _persistFavoritesLocal(
+    Set<String> ids,
+    Map<String, AnimeModel> models,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_favoritesStorageKey, jsonEncode(ids.toList()));
+      await prefs.setString(
+        _favoriteModelsStorageKey,
+        jsonEncode(models.values.map((e) => e.toJson()).toList()),
+      );
+    } catch (e) {
+      debugPrint('[BookmarkManager] Failed to save favorites: $e');
+    }
+  }
 
   static bool isSaved(String id) {
     final cleanId = id.trim();
@@ -46,6 +139,7 @@ class BookmarkManager {
   static Future<void> init() => loadBookmarks();
 
   static Future<void> loadBookmarks() async {
+    await _loadFavoritesLocal();
     final List<AnimeModel> localList = [];
     try {
       final prefs = await SharedPreferences.getInstance();

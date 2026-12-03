@@ -7,7 +7,10 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../core/localization/app_localizations.dart';
 import '../core/theme/app_colors.dart';
+import '../data/api_service.dart';
 import '../data/watch_history_state.dart';
+import '../utils/platform_layout.dart';
+import 'mobile_anime_action_sheet.dart';
 import 'premium_bounce_button.dart';
 import 'shimmer_skeleton.dart';
 
@@ -36,7 +39,7 @@ class ContinueWatchingCard extends StatelessWidget {
       case 'consumet_sub':
       case 'jp_sub':
       case 'ru_sub':
-        return 'Оригинал (Жапонша)';
+        return AppLocalizations.t('audio_opt_japanese_original');
       case 'english_dub':
       case 'consumet_dub':
       case 'en_dub':
@@ -50,13 +53,14 @@ class ContinueWatchingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isMobile = PlatformLayout.isMobileLayout(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = AppColors.of(context);
     final anime = item.anime;
     final String rawThumb = (anime != null && anime.bannerUrl.isNotEmpty)
         ? anime.bannerUrl
         : item.posterUrl;
-    final String cardImageUrl = rawThumb.trim();
+    final String cardImageUrl = ApiService.webSafeImageUrl(rawThumb.trim());
 
     final String episodeShort = AppLocalizations.tp(
       'episode_badge_short',
@@ -73,6 +77,174 @@ class ContinueWatchingCard extends StatelessWidget {
             {'min': '$remainingMinutes'},
           )
         : item.formattedRemaining;
+
+    // Телефон нұсқасы (shortestSide < 600): 0px тік бұрышты 16:9 кадр + жіңішке #910029 прогресс + астында атау, серия және ⋮ мәзірі
+    if (isMobile) {
+      final String mobileMeta = remainingMinLabel.trim().isNotEmpty
+          ? '$episodeShort • $remainingMinLabel'
+          : voiceoverLabel;
+      return SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onTap: onTap,
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRect(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (cardImageUrl.isNotEmpty)
+                        CachedNetworkImage(
+                          imageUrl: cardImageUrl,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 560,
+                          fadeInDuration: const Duration(milliseconds: 200),
+                          filterQuality: FilterQuality.high,
+                          placeholder: (_, __) =>
+                              const PosterShimmerPlaceholder(),
+                          errorWidget: (_, __, ___) =>
+                              _buildImageFallback(colors),
+                        )
+                      else
+                        _buildImageFallback(colors),
+                      IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.55, 1.0],
+                              colors: [
+                                Colors.black.withValues(alpha: 0.12),
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.55),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Center(
+                        child: ClipOval(
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.48),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.45),
+                                  width: 1.1,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: SizedBox(
+                          height: 3.5,
+                          child: LinearProgressIndicator(
+                            value: item.progress.clamp(0.04, 1.0),
+                            backgroundColor:
+                                Colors.white.withValues(alpha: 0.24),
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              Color(0xFF910029),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTap,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            item.displayTitle(),
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.lato(
+                              color: colors.primaryText,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            mobileMeta,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.lato(
+                              color: const Color(0xFF8A8A93),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              height: 1.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  InkWell(
+                    onTap: () => showMobileAnimeActionSheet(
+                      context,
+                      anime: item.resolveAnimeModel(),
+                      subtitle: mobileMeta,
+                      onWatch: onTap,
+                      onRemoveFromList: onRemove,
+                      removeLabel: AppLocalizations.t('action_remove_history'),
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      width: 28,
+                      height: 32,
+                      child: Center(
+                        child: Icon(
+                          Icons.more_vert_rounded,
+                          size: 18,
+                          color: colors.secondaryText,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     final Widget cardInner = Container(
       decoration: BoxDecoration(

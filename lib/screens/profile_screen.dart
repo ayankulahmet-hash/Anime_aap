@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -14,8 +15,11 @@ import '../data/bookmark_state.dart';
 import '../data/downloads_state.dart';
 import '../data/watch_history_state.dart';
 import '../services/auth_service.dart';
+import '../utils/platform_layout.dart';
 import '../widgets/arigato_header.dart';
+import '../widgets/mascot_empty_state.dart';
 import '../widgets/premium_bounce_button.dart';
+import '../widgets/profile_drawer_overlay.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
 import 'anime_player_screen.dart';
@@ -36,17 +40,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     (code: 'ru', label: 'Русский'),
     (code: 'en', label: 'English'),
   ];
-
-  String _trProfile(String kk, String ru, String en) {
-    switch (localeNotifier.currentLanguage) {
-      case 'ru':
-        return ru;
-      case 'en':
-        return en;
-      default:
-        return kk;
-    }
-  }
 
   Future<void> _handleClearWatchHistory() async {
     final bool confirmed = await AppConfirmationDialog.show(
@@ -99,39 +92,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return _AvatarPickerSheet(
           colors: colors,
           currentAvatarUrl: authService.avatarUrlNotifier.value,
-          title: _trProfile(
-            'Аватарды таңдау',
-            'Выбрать аватар',
-            'Choose Avatar',
-          ),
-          subtitle: _trProfile(
-            'Аниме кейіпкерлерін таңдаңыз немесе сурет жолын енгізіңіз',
-            'Выберите аниме-аватар или вставьте ссылку/путь к фото',
-            'Pick an anime avatar or paste an image URL/path',
-          ),
-          customHint: _trProfile(
-            'Сурет сілтемесі (https://...) немесе файл жолы',
-            'Ссылка на фото (https://...) или путь к файлу',
-            'Image URL (https://...) or local file path',
-          ),
-          saveLabel: _trProfile('Сақтау', 'Сохранить', 'Save'),
-          resetLabel: _trProfile('Тазарту', 'Сбросить', 'Remove'),
+          title: AppLocalizations.t('avatar_choose'),
+          subtitle: AppLocalizations.t('avatar_choose_subtitle'),
+          customHint: AppLocalizations.t('profile_avatar_custom_hint'),
+          saveLabel: AppLocalizations.t('btn_save'),
+          resetLabel: AppLocalizations.t('reset'),
           onSelect: (selectedUrl) async {
             await authService.updateAvatar(selectedUrl);
             if (!mounted) return;
             AppSuccessSnackBar.show(
               context,
               message: selectedUrl.isEmpty
-                  ? _trProfile(
-                      'Аватар алынып тасталды',
-                      'Аватар удалён',
-                      'Avatar removed',
-                    )
-                  : _trProfile(
-                      'Аватар жаңартылды',
-                      'Аватар обновлён',
-                      'Avatar updated',
-                    ),
+                  ? AppLocalizations.t('avatar_removed_toast')
+                  : AppLocalizations.t('avatar_updated_toast'),
             );
           },
         );
@@ -246,6 +219,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       return PremiumBounceButton(
                         onTap: () {
                           localeNotifier.setLanguage(opt.code);
+                          unawaited(
+                            authService.syncLanguagePreference(opt.code),
+                          );
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -304,20 +280,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return ListenableBuilder(
           listenable: localeNotifier,
           builder: (context, _) {
+            final bool isMobile = PlatformLayout.isMobileLayout(context);
             return Scaffold(
               backgroundColor: theme.scaffoldBackgroundColor,
               body: SafeArea(
+                top: isMobile,
                 bottom: false,
                 child: CustomScrollView(
                   physics: const BouncingScrollPhysics(),
                   slivers: [
-                    ArigatoHeader(title: AppLocalizations.t('nav_settings')),
+                    if (isMobile)
+                      ArigatoHeader(title: AppLocalizations.t('nav_settings')),
 
                     // Негізгі айналдырмалы мазмұн
                     SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 120),
-                        child: Column(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: isMobile ? double.infinity : 880,
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              isMobile ? 20 : 32,
+                              isMobile ? 16 : 24,
+                              isMobile ? 20 : 32,
+                              isMobile ? 120 : 56,
+                            ),
+                            child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             // 2. Пайдаланушы ақпараты, дәйексөз және статистика карточкасы
@@ -495,6 +485,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     themeController.toggleTheme();
                                   },
                                 ),
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: ProfileDrawerOverlay
+                                      .extraStudiosKodikNotifier,
+                                  builder: (context, kodikEnabled, _) {
+                                    return _buildMenuTile(
+                                      colors: colors,
+                                      icon: Icons.layers_outlined,
+                                      title: AppLocalizations.t(
+                                        'label_extra_studios',
+                                      ),
+                                      subtitle: AppLocalizations.t(
+                                        'extra_studios_kodik_sub',
+                                      ),
+                                      trailing: Transform.scale(
+                                        scale: 0.85,
+                                        alignment: Alignment.centerRight,
+                                        child: CupertinoSwitch(
+                                          value: kodikEnabled,
+                                          activeTrackColor: AppColors.accent,
+                                          onChanged: (bool value) {
+                                            ProfileDrawerOverlay
+                                                .setExtraStudiosKodik(value);
+                                          },
+                                        ),
+                                      ),
+                                      onTap: () {
+                                        ProfileDrawerOverlay
+                                            .setExtraStudiosKodik(
+                                          !kodikEnabled,
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
                                 _buildMenuTile(
                                   colors: colors,
                                   icon: Icons.notifications_none,
@@ -595,6 +619,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
+                ),
+              ),
                 ],
               ),
               ),
@@ -1699,17 +1725,6 @@ class _WatchHistoryScreen extends StatelessWidget {
   final ValueChanged<WatchProgressItem> onOpenPlayer;
   final Future<void> Function() onClearAll;
 
-  String _trHistory(String kk, String ru, String en) {
-    switch (localeNotifier.currentLanguage) {
-      case 'ru':
-        return ru;
-      case 'en':
-        return en;
-      default:
-        return kk;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
@@ -1786,50 +1801,11 @@ class _WatchHistoryScreen extends StatelessWidget {
               body: SafeArea(
                 top: false,
                 child: items.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 28,
-                            vertical: 48,
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.history_toggle_off_rounded,
-                                color: colors.secondaryText,
-                                size: 48,
-                              ),
-                              const SizedBox(height: 14),
-                              Text(
-                                _trHistory(
-                                  'Көру тарихы бос',
-                                  'История просмотров пуста',
-                                  'Watch history is empty',
-                                ),
-                                style: AppTheme.heading(
-                                  color: colors.primaryText,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                _trHistory(
-                                  'Аниме көруді бастаған кезде тоқтаған серияңыз осында сақталады.',
-                                  'Начните смотреть аниме — серия и время остановки сохранятся здесь.',
-                                  'Start watching anime and your progress will appear here.',
-                                ),
-                                textAlign: TextAlign.center,
-                                style: AppTheme.body(
-                                  color: colors.secondaryText,
-                                  fontSize: 13.5,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                    ? MascotEmptyState(
+                        assetPath: 'assets/images/empty_history.gif',
+                        fallbackIcon: Icons.history_toggle_off_rounded,
+                        title: AppLocalizations.t('history_empty_title'),
+                        subtitle: AppLocalizations.t('history_empty_subtitle'),
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
@@ -1912,8 +1888,8 @@ class _WatchHistoryScreen extends StatelessWidget {
                                               const SizedBox(height: 4),
                                               Text(
                                                 item.durationSeconds > 0
-                                                    ? '${item.episodeNumber}-${_trHistory('бөлім', 'серия', 'ep')} • ${item.formattedPosition} / ${WatchProgressItem.formatDurationSeconds(item.durationSeconds)}'
-                                                    : '${item.episodeNumber}-${_trHistory('бөлім', 'серия', 'ep')} • ${item.formattedPosition}',
+                                                    ? '${AppLocalizations.tp('episode_number', {'num': '${item.episodeNumber}'})} • ${item.formattedPosition} / ${WatchProgressItem.formatDurationSeconds(item.durationSeconds)}'
+                                                    : '${AppLocalizations.tp('episode_number', {'num': '${item.episodeNumber}'})} • ${item.formattedPosition}',
                                                 style: AppTheme.body(
                                                   color: colors.secondaryText,
                                                   fontSize: 12.5,
@@ -1934,10 +1910,8 @@ class _WatchHistoryScreen extends StatelessWidget {
                                                   ),
                                                   const SizedBox(width: 4),
                                                   Text(
-                                                    _trHistory(
-                                                      'Жалғастыру',
-                                                      'Продолжить',
-                                                      'Resume',
+                                                    AppLocalizations.t(
+                                                      'btn_continue',
                                                     ),
                                                     style: AppTheme.body(
                                                       color: AppColors.accent,

@@ -15,6 +15,7 @@ import 'screens/main_shell.dart';
 import 'services/auth_service.dart';
 import 'theme/theme_controller.dart';
 import 'utils/platform_layout.dart';
+import 'widgets/profile_drawer_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +26,8 @@ Future<void> main() async {
   }
   await localeNotifier.loadSavedLanguage();
   await themeController.init();
-  await authService.init();
+  await ProfileDrawerOverlay.ensureKodikPrefLoaded();
+  await AuthService.instance.init();
   await BookmarkManager.init();
   await watchHistoryState.init();
   await downloadsState.init();

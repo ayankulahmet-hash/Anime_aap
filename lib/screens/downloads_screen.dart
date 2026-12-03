@@ -93,11 +93,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ),
         ),
         content: Text(
-          _trDownloads(
-            'Барлық жүктелген және жүктелу үстіндегі сериялар өшірілсін бе?',
-            'Удалить все скачанные и текущие загрузки?',
-            'Remove all downloaded and active episodes?',
-          ),
+          AppLocalizations.t('downloads_clear_confirm_all'),
           style: AppTheme.body(
             color: colors.secondaryText,
             fontSize: 13.5,
@@ -108,7 +104,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: Text(
-              _trDownloads('Болдырмау', 'Отмена', 'Cancel'),
+              AppLocalizations.t('cancel'),
               style: AppTheme.body(
                 color: colors.secondaryText,
                 fontWeight: FontWeight.w600,
@@ -118,7 +114,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(
-              _trDownloads('Өшіру', 'Удалить', 'Delete'),
+              AppLocalizations.t('delete'),
               style: AppTheme.heading(
                 color: AppColors.accent,
                 fontWeight: FontWeight.w700,
@@ -245,11 +241,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                 ),
                                 const SizedBox(height: 10),
                                 Text(
-                                  _trDownloads(
-                                    'Бұл санатта жүктелген бөлімдер жоқ',
-                                    'В этой категории нет скачанных серий',
-                                    'No downloaded episodes in this filter',
-                                  ),
+                                  AppLocalizations.t('downloads_category_empty'),
                                   textAlign: TextAlign.center,
                                   style: AppTheme.body(
                                     color: colors.secondaryText,
@@ -275,11 +267,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                         ),
                                       ),
                                       child: Text(
-                                        _trDownloads(
-                                          'Барлығын көрсету',
-                                          'Показать все',
-                                          'Show all',
-                                        ),
+                                        AppLocalizations.t('show_all_btn'),
                                         style: AppTheme.body(
                                           color: colors.primaryText,
                                           fontSize: 12.5,

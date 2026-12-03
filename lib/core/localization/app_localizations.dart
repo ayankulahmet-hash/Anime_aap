@@ -18,7 +18,6 @@ class AppLocalizations {
 
   /// Барлық интерфейс мәтіндерінің сөздігі: key -> {kk, ru, en}
   static const Map<String, Map<String, String>> translations = {
-    // ── Navigation ──
     'nav_home': {
       'kk': 'Басты бет',
       'ru': 'Главная',
@@ -31,8 +30,33 @@ class AppLocalizations {
     },
     'nav_saved': {
       'kk': 'Сақталғандар',
-      'ru': 'Избранное',
+      'ru': 'Сохранённые',
       'en': 'Saved',
+    },
+    'nav_new': {
+      'kk': 'Жаңа',
+      'ru': 'Новинки',
+      'en': 'New',
+    },
+    'nav_popular': {
+      'kk': 'Танымал',
+      'ru': 'Популярное',
+      'en': 'Popular',
+    },
+    'nav_categories': {
+      'kk': 'Категориялар',
+      'ru': 'Категории',
+      'en': 'Categories',
+    },
+    'nav_favorites': {
+      'kk': 'Таңдаулылар',
+      'ru': 'Избранное',
+      'en': 'Favorites',
+    },
+    'nav_profile_menu': {
+      'kk': 'Профиль мәзірі',
+      'ru': 'Меню профиля',
+      'en': 'Profile Menu',
     },
     'nav_settings': {
       'kk': 'Баптаулар',
@@ -49,8 +73,6 @@ class AppLocalizations {
       'ru': 'Профиль',
       'en': 'Profile',
     },
-
-    // ── Common Buttons & Actions ──
     'watch_now': {
       'kk': 'Көру',
       'ru': 'Смотреть',
@@ -146,8 +168,6 @@ class AppLocalizations {
       'ru': 'Воспроизвести',
       'en': 'Play',
     },
-
-    // ── Home Screen & Promo Badges ──
     'promo_featured': {
       'kk': 'ҰСЫНЫС',
       'ru': 'РЕКОМЕНДАЦИЯ',
@@ -228,8 +248,6 @@ class AppLocalizations {
       'ru': 'В этом жанре аниме не найдено',
       'en': 'No anime found in this genre',
     },
-
-    // ── Errors (User-Friendly, No Raw Exceptions) ──
     'error_load_data': {
       'kk': 'Деректерді жүктеу мүмкін болмады. Интернет байланысын тексеріңіз.',
       'ru': 'Не удалось загрузить данные. Проверьте подключение к интернету.',
@@ -245,8 +263,6 @@ class AppLocalizations {
       'ru': 'Произошла ошибка при поиске. Попробуйте снова.',
       'en': 'An error occurred while searching. Please try again.',
     },
-
-    // ── Six UI States (Unified Design System) ──
     'loading_please_wait': {
       'kk': 'Деректер жүктелуде... Күте тұрыңыз',
       'ru': 'Загружаем данные... Пожалуйста, подождите',
@@ -254,8 +270,8 @@ class AppLocalizations {
     },
     'error_state_network': {
       'kk': 'Интернет байланысын тексеріңіз',
-      'ru': 'Проверьте подключение к сети',
-      'en': 'Check your internet connection',
+      'ru': 'Проверьте подключение к интернету',
+      'en': 'Please check your internet connection',
     },
     'error_state_not_found': {
       'kk': 'Бұл аниме әзірге қолжетімсіз',
@@ -357,8 +373,6 @@ class AppLocalizations {
       'ru': 'В выбранной озвучке нет этой серии. Включено: {audio}',
       'en': 'This episode is not available in the selected audio. Playing: {audio}',
     },
-
-    // ── Local Demo Profile & Auth (Strict Validation) ──
     'auth_title_sign_in': {
       'kk': 'Кіру',
       'ru': 'Вход',
@@ -517,7 +531,7 @@ class AppLocalizations {
     'profile_sign_in_or_up': {
       'kk': 'Кіру немесе Тіркелу',
       'ru': 'Войти или Регистрация',
-      'en': 'Sign in or Sign up',
+      'en': 'Sign In or Register',
     },
     'profile_not_logged_in_title': {
       'kk': 'Қош келдіңіз!',
@@ -569,8 +583,6 @@ class AppLocalizations {
       'ru': 'Профиль удалён',
       'en': 'Profile deleted',
     },
-
-    // ── Search & Filters ──
     'search_hint': {
       'kk': 'Аниме атауын жазыңыз...',
       'ru': 'Введите название аниме...',
@@ -676,8 +688,6 @@ class AppLocalizations {
       'ru': 'Совпадение: {hint}',
       'en': 'Match: {hint}',
     },
-
-    // ── Anime Formats & Statuses & Units ──
     'format_tv': {
       'kk': 'Сериал',
       'ru': 'Сериал',
@@ -768,8 +778,6 @@ class AppLocalizations {
       'ru': 'Описание отсутствует.',
       'en': 'No description available.',
     },
-
-    // ── Anime Detail Screen ──
     'title_episodes': {
       'kk': 'Бөлімдер',
       'ru': 'Серии',
@@ -875,8 +883,6 @@ class AppLocalizations {
       'ru': '«{title}» удалено из избранного',
       'en': '"{title}" removed from Saved',
     },
-
-    // ── Video Player & Video Search Status ──
     'status_searching_anilibria': {
       'kk': 'AniLibria іздеп жатыр...',
       'ru': 'Поиск в AniLibria...',
@@ -918,7 +924,7 @@ class AppLocalizations {
       'en': 'This anime is unavailable',
     },
     'player_episode_unavailable': {
-      'kk': 'Бұл серия әзірге жоқ',
+      'kk': 'Бұл серия әзірге қолжетімсіз',
       'ru': 'Эта серия пока недоступна',
       'en': 'This episode is not available yet',
     },
@@ -968,14 +974,14 @@ class AppLocalizations {
       'en': 'Next Episode',
     },
     'player_skip_opening': {
-      'kk': 'Опенингті өткізу ⏭',
-      'ru': 'Пропустить опенинг ⏭',
-      'en': 'Skip Opening ⏭',
+      'kk': 'Опенингті өткізу',
+      'ru': 'Пропустить опенинг',
+      'en': 'Skip Intro',
     },
     'player_next_episode_btn': {
-      'kk': 'Келесі серия ({num}-бөлім) ⏭',
-      'ru': 'Следующая серия ({num} эп.) ⏭',
-      'en': 'Next Episode (Ep {num}) ⏭',
+      'kk': 'Келесі серия',
+      'ru': 'Следующая серия',
+      'en': 'Next Episode',
     },
     'player_skip_opening_85': {
       'kk': 'Опенингті өткізу (+85с)',
@@ -988,9 +994,9 @@ class AppLocalizations {
       'en': 'Next Episode ({sec}...)',
     },
     'player_prev_episode': {
-      'kk': 'Алдыңғы бөлім',
-      'ru': 'Предыдущая серия',
-      'en': 'Previous Episode',
+      'kk': 'Алдыңғы',
+      'ru': 'Предыдущая',
+      'en': 'Previous',
     },
     'player_now_playing': {
       'kk': 'Ойнатылуда',
@@ -1147,8 +1153,6 @@ class AppLocalizations {
       'ru': 'Сервер недоступен',
       'en': 'Server unreachable',
     },
-
-    // ── Saved Screen ──
     'saved_clear_title': {
       'kk': 'Тізімді тазарту',
       'ru': 'Очистить список',
@@ -1174,8 +1178,6 @@ class AppLocalizations {
       'ru': 'Удалить из избранного',
       'en': 'Remove from Saved',
     },
-
-    // ── Profile / Settings Screen ──
     'menu_media_activity': {
       'kk': 'МЕДИА ЖӘНЕ БЕЛСЕНДІЛІК',
       'ru': 'МЕДИА И АКТИВНОСТЬ',
@@ -1338,7 +1340,7 @@ class AppLocalizations {
     },
     'menu_watch_history': {
       'kk': 'Көру тарихы',
-      'ru': 'История просмотров',
+      'ru': 'История просмотра',
       'en': 'Watch History',
     },
     'profile_guest_name': {
@@ -1462,12 +1464,9 @@ class AppLocalizations {
       'en': 'Online • Almaty, Kazakhstan',
     },
     'profile_quote': {
-      'kk':
-          '«Егер жеңіске жетпесең, өлесің. Жеңсең — өмір сүресің. Күреспесең, жеңе алмайсың!» ⚔️',
-      'ru':
-          '«Если не победишь — умрёшь. Победишь — будешь жить. Не будешь бороться — не победишь!» ⚔️',
-      'en':
-          '"If you win, you live. If you lose, you die. If you don\'t fight, you can\'t win!" ⚔️',
+      'kk': '«Егер жеңіске жетпесең, өлесің. Жеңсең — өмір сүресің. Күреспесең, жеңе алмайсың!» ⚔️',
+      'ru': '«Если не победишь — умрёшь. Победишь — будешь жить. Не будешь бороться — не победишь!» ⚔️',
+      'en': '"If you win, you live. If you lose, you die. If you don\'t fight, you can\'t win!" ⚔️',
     },
     'profile_stat_comments': {
       'kk': 'Пікір',
@@ -1490,12 +1489,9 @@ class AppLocalizations {
       'en': 'Arigato Premium Active',
     },
     'profile_vip_desc': {
-      'kk':
-          '4K Ultra HD сапа, жарнамасыз көру және қазақша дубляжды 24 сағат бұрын көру құқығы.',
-      'ru':
-          'Качество 4K Ultra HD, просмотр без рекламы и ранний доступ к озвучке за 24 часа.',
-      'en':
-          '4K Ultra HD quality, ad-free viewing, and 24-hour early access to dubbed episodes.',
+      'kk': '4K Ultra HD сапа, жарнамасыз көру және қазақша дубляжды 24 сағат бұрын көру құқығы.',
+      'ru': 'Качество 4K Ultra HD, просмотр без рекламы и ранний доступ к озвучке за 24 часа.',
+      'en': '4K Ultra HD quality, ad-free viewing, and 24-hour early access to dubbed episodes.',
     },
     'profile_vip_plan': {
       'kk': 'Тариф: Жылдық жазылым',
@@ -1522,8 +1518,6 @@ class AppLocalizations {
       'ru': 'Премиум аниме-стриминг и дубляж',
       'en': 'Premium anime streaming & dubbing',
     },
-
-    // ── Downloads Screen ──
     'downloads_title': {
       'kk': 'Офлайн жүктеулер',
       'ru': 'Офлайн загрузки',
@@ -1594,8 +1588,6 @@ class AppLocalizations {
       'ru': 'Офлайн воспроизведение: {title}',
       'en': 'Playing offline: {title}',
     },
-
-    // ── Notifications Screen ──
     'notifications_mark_read': {
       'kk': 'Оқылды',
       'ru': 'Прочитано',
@@ -1631,8 +1623,6 @@ class AppLocalizations {
       'ru': 'Здесь появятся уведомления о новых сериях избранных онгоингов',
       'en': 'New episode alerts for saved ongoing anime will appear here',
     },
-
-    // ── Header / Cast / Placeholder / Widgets ──
     'cast_title': {
       'kk': 'Трансляциялау (Cast)',
       'ru': 'Трансляция (Cast)',
@@ -1678,8 +1668,6 @@ class AppLocalizations {
       'ru': 'Этот раздел скоро будет доступен',
       'en': 'This section will be available soon',
     },
-
-    // ── Welcome / Login / Onboarding Screens ──
     'welcome_badge': {
       'kk': 'ҚАЗАҚСТАНДАҒЫ №1 АНИМЕ ПЛАТФОРМА',
       'ru': 'АНИМЕ-ПЛАТФОРМА №1 В КАЗАХСТАНЕ',
@@ -1740,8 +1728,6 @@ class AppLocalizations {
       'ru': 'Продолжить',
       'en': 'Continue',
     },
-
-    // ── Extended Notifications Screen ──
     'notifications_tab_alerts': {
       'kk': 'Ескертулер',
       'ru': 'Напоминания',
@@ -1967,8 +1953,6 @@ class AppLocalizations {
       'ru': 'Показаны все уведомления',
       'en': 'All notifications shown',
     },
-
-    // ── Extended Downloads Screen ──
     'downloads_filter_all': {
       'kk': 'Барлығы (14 бөлім)',
       'ru': 'Все (14 серий)',
@@ -2119,8 +2103,6 @@ class AppLocalizations {
       'ru': 'Изменить',
       'en': 'Change',
     },
-
-    // ── Welcome / Login / Onboarding Extended ──
     'welcome_hero_title': {
       'kk': 'Arigato Play-ге қош\nкелдіңіз!',
       'ru': 'Добро пожаловать в\nArigato Play!',
@@ -2581,10 +2563,879 @@ class AppLocalizations {
       'ru': 'Осталось {min} мин',
       'en': '{min} min left',
     },
+    'filter_all': {
+      'kk': 'Барлығы',
+      'ru': 'Все',
+      'en': 'All',
+    },
+    'action_reset': {
+      'kk': 'Тазарту',
+      'ru': 'Сбросить',
+      'en': 'Reset',
+    },
+    'episode_number': {
+      'kk': '{num}-серия',
+      'ru': '{num} серия',
+      'en': 'Episode {num}',
+    },
+    'header_view_all_notifications': {
+      'kk': 'Барлық хабарламаларды көру →',
+      'ru': 'Все уведомления →',
+      'en': 'View all notifications →',
+    },
+    'header_view_all_results': {
+      'kk': 'Барлық нәтижелерді көру →',
+      'ru': 'Все результаты →',
+      'en': 'View all results →',
+    },
+    'title_new_episodes': {
+      'kk': 'Жаңа сериялар',
+      'ru': 'Новые серии',
+      'en': 'New Episodes',
+    },
+    'in_list': {
+      'kk': 'Тізімде',
+      'ru': 'В списке',
+      'en': 'In List',
+    },
+    'add_to_list_short': {
+      'kk': 'Тізімге',
+      'ru': 'В список',
+      'en': 'My List',
+    },
+    'add_to_list': {
+      'kk': 'Тізімге қосу',
+      'ru': 'В список',
+      'en': 'Add to List',
+    },
+    'add_to_list_plus': {
+      'kk': '+ Тізімге қосу',
+      'ru': '+ В список',
+      'en': '+ Add to List',
+    },
+    'in_my_list': {
+      'kk': 'Тізімімде',
+      'ru': 'В моём списке',
+      'en': 'In My List',
+    },
+    'add_to_my_list_plus': {
+      'kk': '+ Тізіміме',
+      'ru': '+ Мой список',
+      'en': '+ My List',
+    },
+    'add_to_my_list_full': {
+      'kk': '+ Тізіміме қосу',
+      'ru': '+ Добавить в список',
+      'en': '+ Add to My List',
+    },
+    'remove_from_list': {
+      'kk': 'Тізімнен өшіру',
+      'ru': 'Убрать из списка',
+      'en': 'Remove from List',
+    },
+    'in_list_remove': {
+      'kk': 'Тізімде (Алу)',
+      'ru': 'В списке (Убрать)',
+      'en': 'In List (Remove)',
+    },
+    'action_watch_now': {
+      'kk': 'Қазір көру',
+      'ru': 'Смотреть сейчас',
+      'en': 'Watch Now',
+    },
+    'action_open_anime': {
+      'kk': 'Аниме бетін ашу',
+      'ru': 'Открыть страницу',
+      'en': 'Open Anime Page',
+    },
+    'action_add_saved': {
+      'kk': 'Сақталғандарға қосу',
+      'ru': 'Добавить в сохранённые',
+      'en': 'Add to Saved',
+    },
+    'action_remove_saved': {
+      'kk': 'Сақталғандардан өшіру',
+      'ru': 'Убрать из сохранённых',
+      'en': 'Remove from Saved',
+    },
+    'action_add_favorites': {
+      'kk': 'Таңдаулыларға қосу',
+      'ru': 'Добавить в избранное',
+      'en': 'Add to Favorites',
+    },
+    'action_remove_favorites': {
+      'kk': 'Таңдаулылардан алу',
+      'ru': 'Убрать из избранного',
+      'en': 'Remove from Favorites',
+    },
+    'action_remove_favorites_del': {
+      'kk': 'Таңдаулылардан өшіру',
+      'ru': 'Удалить из избранного',
+      'en': 'Remove from Favorites',
+    },
+    'action_remove_history': {
+      'kk': 'Көру тарихынан өшіру',
+      'ru': 'Удалить из истории',
+      'en': 'Remove from History',
+    },
+    'favorites_added_toast': {
+      'kk': '«{title}» таңдаулыларға қосылды',
+      'ru': '«{title}» добавлено в избранное',
+      'en': '"{title}" added to favorites',
+    },
+    'favorites_removed_toast': {
+      'kk': '«{title}» таңдаулылардан алынды',
+      'ru': '«{title}» удалено из избранного',
+      'en': '"{title}" removed from favorites',
+    },
+    'favorites_removed_short': {
+      'kk': 'Таңдаулылардан өшірілді',
+      'ru': 'Удалено из избранного',
+      'en': 'Removed from favorites',
+    },
+    'history_removed_short': {
+      'kk': 'Көру тарихынан өшірілді',
+      'ru': 'Удалено из истории',
+      'en': 'Removed from history',
+    },
+    'action_share': {
+      'kk': 'Бөлісу',
+      'ru': 'Поделиться',
+      'en': 'Share',
+    },
+    'share_link_copied': {
+      'kk': 'Сілтеме көшірілді',
+      'ru': 'Ссылка скопирована',
+      'en': 'Link copied',
+    },
+    'share_link_copied_title': {
+      'kk': 'Сілтеме көшірілді: {title}',
+      'ru': 'Ссылка скопирована: {title}',
+      'en': 'Link copied: {title}',
+    },
+    'share_message_template': {
+      'kk': '{title} — Arigato Play қосымшасынан көріңіз!',
+      'ru': '{title} — смотрите в Arigato Play!',
+      'en': '{title} — watch on Arigato Play!',
+    },
+    'action_download': {
+      'kk': 'Жүктеу',
+      'ru': 'Скачать',
+      'en': 'Download',
+    },
+    'download_started_title': {
+      'kk': '«{title}» жүктелуде...',
+      'ru': 'Загрузка «{title}»...',
+      'en': 'Downloading "{title}"...',
+    },
+    'download_removed_title': {
+      'kk': '«{title}» жүктеуден алынды',
+      'ru': '«{title}» удалено из загрузок',
+      'en': '"{title}" removed from downloads',
+    },
+    'actions_tooltip': {
+      'kk': 'Әрекеттер',
+      'ru': 'Действия',
+      'en': 'Actions',
+    },
+    'menu_tooltip': {
+      'kk': 'Мәзір',
+      'ru': 'Меню',
+      'en': 'Menu',
+    },
+    'forward': {
+      'kk': 'Алға',
+      'ru': 'Вперёд',
+      'en': 'Next',
+    },
+    'episodes_label': {
+      'kk': 'Сериялар',
+      'ru': 'Серии',
+      'en': 'Episodes',
+    },
+    'episode_badge_upper': {
+      'kk': '{num}-БӨЛІМ',
+      'ru': '{num} СЕРИЯ',
+      'en': 'EP {num}',
+    },
+    'dub_sub_short': {
+      'kk': 'Озвучка | Суб.',
+      'ru': 'Озвучка | Суб.',
+      'en': 'Dub | Sub',
+    },
+    'dub_sub_full': {
+      'kk': 'Озвучка | Субтитр',
+      'ru': 'Озвучка | Субтитры',
+      'en': 'Dub | Subtitles',
+    },
+    'dub_only': {
+      'kk': 'Озвучка',
+      'ru': 'Озвучка',
+      'en': 'Dub',
+    },
+    'time_just_now': {
+      'kk': 'Жаңа ғана',
+      'ru': 'Только что',
+      'en': 'Just now',
+    },
+    'new_releases_refresh': {
+      'kk': 'Жаңарту',
+      'ru': 'Обновить',
+      'en': 'Refresh',
+    },
+    'new_releases_empty': {
+      'kk': 'Жаңа шыққан сериялар табылмады',
+      'ru': 'Новые серии не найдены',
+      'en': 'No new episodes found',
+    },
+    'new_releases_24h': {
+      'kk': 'Соңғы 24 сағатта шыққандар',
+      'ru': 'За последние 24 часа',
+      'en': 'Last 24 Hours',
+    },
+    'new_releases_week': {
+      'kk': 'Осы аптада шыққандар',
+      'ru': 'На этой неделе',
+      'en': 'This Week',
+    },
+    'badge_new_upper': {
+      'kk': 'ЖАҢА',
+      'ru': 'НОВОЕ',
+      'en': 'NEW',
+    },
+    'episode_released': {
+      'kk': '{num}-серия шықты',
+      'ru': 'Вышла {num} серия',
+      'en': 'Episode {num} out',
+    },
+    'cat_section_browse': {
+      'kk': 'ШОЛУ',
+      'ru': 'ОБЗОР',
+      'en': 'BROWSE',
+    },
+    'cat_section_genres': {
+      'kk': 'ЖАНРЛАР',
+      'ru': 'ЖАНРЫ',
+      'en': 'GENRES',
+    },
+    'cat_all_az': {
+      'kk': 'Барлық анимелер (А–Я)',
+      'ru': 'Все аниме (А–Я)',
+      'en': 'All Anime (A–Z)',
+    },
+    'cat_new_releases': {
+      'kk': 'Жаңа шығарылымдар',
+      'ru': 'Новые релизы',
+      'en': 'New Releases',
+    },
+    'cat_movies': {
+      'kk': 'Толықметражды фильмдер',
+      'ru': 'Полнометражные фильмы',
+      'en': 'Feature Movies',
+    },
+    'cat_ova': {
+      'kk': 'OVA / Арнайы',
+      'ru': 'OVA / Спешлы',
+      'en': 'OVA / Specials',
+    },
+    'genre_tagline_action': {
+      'kk': 'Тынымсыз шайқас пен адреналин!',
+      'ru': 'Динамичные сражения и адреналин!',
+      'en': 'Non-stop battles and adrenaline!',
+    },
+    'genre_tagline_romance': {
+      'kk': 'Жүрекке жылу сыйлайтын сезімдер!',
+      'ru': 'Тёплые чувства и романтика!',
+      'en': 'Heartwarming stories of love!',
+    },
+    'genre_tagline_fantasy': {
+      'kk': 'Сиқыр мен шексіз қиял әлемі!',
+      'ru': 'Магия и безграничные миры!',
+      'en': 'Magic and boundless fantasy worlds!',
+    },
+    'genre_tagline_comedy': {
+      'kk': 'Көңіл күйді көтеретін жарқын сәттер!',
+      'ru': 'Яркие моменты и отличное настроение!',
+      'en': 'Hilarious moments and good vibes!',
+    },
+    'genre_tagline_drama': {
+      'kk': 'Терең оқиғалар мен шынайы толғаныс!',
+      'ru': 'Глубокие сюжеты и сильные эмоции!',
+      'en': 'Deep stories and genuine emotion!',
+    },
+    'genre_tagline_mystery': {
+      'kk': 'Жұмбақ іздер мен күтпеген шешімдер!',
+      'ru': 'Загадки, расследования и неожиданные повороты!',
+      'en': 'Clues, mysteries, and unexpected twists!',
+    },
+    'genre_tagline_scifi': {
+      'kk': 'Болашақ технологиялар мен ғарыштық сапар!',
+      'ru': 'Технологии будущего и космические миры!',
+      'en': 'Future tech and cosmic adventures!',
+    },
+    'genre_tagline_adventure': {
+      'kk': 'Жаңа белестер мен ұлы саяхаттар!',
+      'ru': 'Новые горизонты и великие путешествия!',
+      'en': 'New horizons and epic journeys!',
+    },
+    'genre_tagline_thriller': {
+      'kk': 'Шиеленісті сәттер мен тылсым құпиялар!',
+      'ru': 'Напряжение, мистика и скрытые тайны!',
+      'en': 'High tension and dark secrets!',
+    },
+    'genre_tagline_sports': {
+      'kk': 'Спорт — бұл өмір!',
+      'ru': 'Спорт — это жизнь!',
+      'en': 'Passion, teamwork, and victory!',
+    },
+    'genre_tagline_default': {
+      'kk': 'Таңдаулы аниме топтамасы!',
+      'ru': 'Подборка лучших аниме!',
+      'en': 'Curated anime collection!',
+    },
+    'genre_mystery_thriller': {
+      'kk': 'Мистика / Триллер',
+      'ru': 'Мистика / Триллер',
+      'en': 'Mystery / Thriller',
+    },
+    'guest_name': {
+      'kk': 'Қонақ',
+      'ru': 'Гость',
+      'en': 'Guest',
+    },
+    'auth_sign_in_or_register': {
+      'kk': 'Кіру немесе Тіркелу',
+      'ru': 'Войти или Регистрация',
+      'en': 'Sign In or Register',
+    },
+    'settings_upper': {
+      'kk': 'БАПТАУЛАР',
+      'ru': 'НАСТРОЙКИ',
+      'en': 'SETTINGS',
+    },
+    'label_language': {
+      'kk': 'Тіл',
+      'ru': 'Язык',
+      'en': 'Language',
+    },
+    'label_dark_theme': {
+      'kk': 'Түнгі тақырып',
+      'ru': 'Тёмная тема',
+      'en': 'Dark Theme',
+    },
+    'label_extra_studios': {
+      'kk': 'Қосымша студиялар (Kodik)',
+      'ru': 'Доп. студии (Kodik)',
+      'en': 'Extra Studios (Kodik)',
+    },
+    'action_logout': {
+      'kk': 'Шығу',
+      'ru': 'Выйти',
+      'en': 'Sign Out',
+    },
+    'avatar_change': {
+      'kk': 'Аватарды өзгерту',
+      'ru': 'Изменить аватар',
+      'en': 'Change Avatar',
+    },
+    'avatar_edit': {
+      'kk': 'Аватарды өңдеу',
+      'ru': 'Редактировать аватар',
+      'en': 'Edit Avatar',
+    },
+    'avatar_choose': {
+      'kk': 'Аватарды таңдау',
+      'ru': 'Выбрать аватар',
+      'en': 'Choose Avatar',
+    },
+    'avatar_choose_subtitle': {
+      'kk': 'Аниме кейіпкерлерін таңдаңыз немесе сурет жолын енгізіңіз',
+      'ru': 'Выберите аниме-аватар или вставьте ссылку на фото',
+      'en': 'Choose an anime avatar or paste an image URL',
+    },
+    'avatar_removed_toast': {
+      'kk': 'Аватар алынып тасталды',
+      'ru': 'Аватар удалён',
+      'en': 'Avatar removed',
+    },
+    'avatar_updated_toast': {
+      'kk': 'Аватар жаңартылды',
+      'ru': 'Аватар обновлён',
+      'en': 'Avatar updated',
+    },
+    'saved_tab_recent': {
+      'kk': 'Соңғы сақталғандар',
+      'ru': 'Недавно сохранённые',
+      'en': 'Recently Saved',
+    },
+    'saved_sort_recent': {
+      'kk': 'Жақында қосылған',
+      'ru': 'Недавно добавленные',
+      'en': 'Recently Added',
+    },
+    'saved_sort_title': {
+      'kk': 'Атауы бойынша',
+      'ru': 'По названию',
+      'en': 'By Title',
+    },
+    'saved_sort_rating': {
+      'kk': 'Рейтингі жоғары',
+      'ru': 'По рейтингу',
+      'en': 'Highest Rated',
+    },
+    'filter_series': {
+      'kk': 'Сериалдар',
+      'ru': 'Сериалы',
+      'en': 'Series',
+    },
+    'filter_movies': {
+      'kk': 'Фильмдер',
+      'ru': 'Фильмы',
+      'en': 'Movies',
+    },
+    'saved_filter_empty_title': {
+      'kk': 'Бұл сүзгі бойынша аниме табылмады',
+      'ru': 'По этому фильтру аниме не найдено',
+      'en': 'No anime found for this filter',
+    },
+    'saved_filter_empty_subtitle': {
+      'kk': 'Сүзгіні «Барлығы» күйіне ауыстырып көріңіз немесе жаңа аниме қосыңыз.',
+      'ru': 'Переключите фильтр на «Все» или добавьте новое аниме.',
+      'en': 'Switch the filter to "All" or add new anime.',
+    },
+    'favorites_empty_title': {
+      'kk': 'Таңдаулылар тізімі бос',
+      'ru': 'Список избранного пуст',
+      'en': 'Favorites list is empty',
+    },
+    'favorites_empty_subtitle': {
+      'kk': 'Сүйікті анимелеріңізге жүрекше бассаңыз, олар осы бөлімде сақталады.',
+      'ru': 'Добавьте любимые аниме в избранное, и они появятся здесь.',
+      'en': 'Tap the heart on your favorite anime to keep them here.',
+    },
+    'favorites_empty_subtitle_mobile': {
+      'kk': 'Сүйікті анимелеріңізді «Таңдаулыларға қосу» арқылы осында сақтаңыз.',
+      'ru': 'Добавьте аниме через «Добавить в избранное», чтобы они появились здесь.',
+      'en': 'Use "Add to Favorites" on any anime to save it here.',
+    },
+    'history_empty_title': {
+      'kk': 'Көру тарихы бос',
+      'ru': 'История просмотра пуста',
+      'en': 'Watch history is empty',
+    },
+    'history_empty_subtitle': {
+      'kk': 'Аниме көре бастасаңыз, тоқтаған серияңыз осы жерде сақталады.',
+      'ru': 'Начните смотреть аниме — серия и время остановки сохранятся здесь.',
+      'en': 'Start watching anime and your progress will appear here.',
+    },
+    'cta_go_popular': {
+      'kk': 'Популярный бөліміне өту',
+      'ru': 'Перейти в популярное',
+      'en': 'Explore Popular',
+    },
+    'cta_go_catalog': {
+      'kk': 'Каталогқа өту',
+      'ru': 'Перейти в каталог',
+      'en': 'Browse Catalog',
+    },
+    'saved_sort_btn_upper': {
+      'kk': 'СОҢҒЫЛАР',
+      'ru': 'СНАЧАЛА НОВЫЕ',
+      'en': 'RECENT',
+    },
+    'filter_btn_upper': {
+      'kk': 'ФИЛЬТР',
+      'ru': 'ФИЛЬТР',
+      'en': 'FILTER',
+    },
+    'continue_movie': {
+      'kk': 'Жалғастыру: Фильм',
+      'ru': 'Продолжить: Фильм',
+      'en': 'Continue: Movie',
+    },
+    'continue_ep': {
+      'kk': 'Жалғастыру: {num}-серия',
+      'ru': 'Продолжить: {num} серия',
+      'en': 'Continue: Ep {num}',
+    },
+    'watch_movie_label': {
+      'kk': 'Көру: Фильм',
+      'ru': 'Смотреть: Фильм',
+      'en': 'Watch: Movie',
+    },
+    'watch_ep_1_label': {
+      'kk': 'Көру: 1-серия',
+      'ru': 'Смотреть: 1 серия',
+      'en': 'Watch: Ep 1',
+    },
+    'apply_btn': {
+      'kk': 'Қолдану',
+      'ru': 'Применить',
+      'en': 'Apply',
+    },
+    'sort_alpha': {
+      'kk': 'А–Я (Әліпби бойынша)',
+      'ru': 'А–Я (По алфавиту)',
+      'en': 'A–Z (Alphabetical)',
+    },
+    'sort_label': {
+      'kk': 'Сұрыптау',
+      'ru': 'Сортировка',
+      'en': 'Sort',
+    },
+    'filter_label': {
+      'kk': 'Фильтр',
+      'ru': 'Фильтр',
+      'en': 'Filter',
+    },
+    'alpha_empty_title': {
+      'kk': '«{letter}» әрпі бойынша аниме табылмады',
+      'ru': 'Аниме на букву «{letter}» не найдено',
+      'en': 'No anime found starting with "{letter}"',
+    },
+    'alpha_empty_subtitle': {
+      'kk': 'Басқа әріпті таңдаңыз немесе «Барлығы» күйіне оралыңыз.',
+      'ru': 'Выберите другую букву или вернитесь к режиму «Все».',
+      'en': 'Choose another letter or switch back to "All".',
+    },
+    'show_all_btn': {
+      'kk': 'Барлығын көрсету',
+      'ru': 'Показать все',
+      'en': 'Show All',
+    },
+    'alpha_short': {
+      'kk': 'А–Я',
+      'ru': 'А–Я',
+      'en': 'A–Z',
+    },
+    'scroll_to_top': {
+      'kk': 'Жоғарыға',
+      'ru': 'Наверх',
+      'en': 'Back to top',
+    },
+    'seasons_and_movies': {
+      'kk': 'Маусымдар мен фильмдер',
+      'ru': 'Сезоны и фильмы',
+      'en': 'Seasons & Movies',
+    },
+    'action_watch_episode': {
+      'kk': 'Осы серияны көру',
+      'ru': 'Смотреть эту серию',
+      'en': 'Watch this episode',
+    },
+    'action_download_episode': {
+      'kk': 'Серияны жүктеп алу',
+      'ru': 'Скачать серию',
+      'en': 'Download episode',
+    },
+    'action_delete_download': {
+      'kk': 'Жүктелгенді өшіру',
+      'ru': 'Удалить загрузку',
+      'en': 'Delete download',
+    },
+    'tab_similar': {
+      'kk': 'Ұқсастар',
+      'ru': 'Похожие',
+      'en': 'Similar',
+    },
+    'similar_anime_title': {
+      'kk': 'Ұқсас анимелер',
+      'ru': 'Похожие аниме',
+      'en': 'Similar Anime',
+    },
+    'similar_anime_empty': {
+      'kk': 'Ұқсас анимелер табылмады',
+      'ru': 'Похожих аниме не найдено',
+      'en': 'No similar anime found',
+    },
+    'collapse_label': {
+      'kk': 'Жиыру',
+      'ru': 'Свернуть',
+      'en': 'Collapse',
+    },
+    'btn_continue': {
+      'kk': 'Жалғастыру',
+      'ru': 'Продолжить',
+      'en': 'Continue',
+    },
+    'btn_continue_ep_short': {
+      'kk': 'Жалғастыру ({num}-серия)',
+      'ru': 'Продолжить ({num} серия)',
+      'en': 'Continue (Ep {num})',
+    },
+    'btn_watch_ep_short': {
+      'kk': 'Көру ({num}-серия)',
+      'ru': 'Смотреть ({num} серия)',
+      'en': 'Watch (Ep {num})',
+    },
+    'next_ep_soon': {
+      'kk': '🕒 {num}-серия: жақында',
+      'ru': '🕒 {num} серия: скоро',
+      'en': '🕒 Ep {num}: coming soon',
+    },
+    'next_ep_in': {
+      'kk': '🕒 {num}-серия: {time} кейін',
+      'ru': '🕒 {num} серия: через {time}',
+      'en': '🕒 Ep {num}: in {time}',
+    },
+    'unit_day_short': {
+      'kk': 'күн',
+      'ru': 'дн',
+      'en': 'd',
+    },
+    'unit_hour_short': {
+      'kk': 'сағ',
+      'ru': 'ч',
+      'en': 'h',
+    },
+    'player_dub_not_found': {
+      'kk': 'Бұл серияға «{dub}» табылмады',
+      'ru': 'Озвучка «{dub}» не найдена для этой серии',
+      'en': '"{dub}" audio not found for this episode',
+    },
+    'player_dub_kept_prev': {
+      'kk': '{dub} жүктелмеді, алдыңғы ағын сақталды',
+      'ru': '{dub} не загрузилась, сохранён предыдущий поток',
+      'en': '{dub} failed to load, kept previous stream',
+    },
+    'player_report_sent': {
+      'kk': 'Хабарлама жіберілді',
+      'ru': 'Сообщение отправлено',
+      'en': 'Report sent',
+    },
+    'player_wrong_video': {
+      'kk': 'Қате видео?',
+      'ru': 'Неверное видео?',
+      'en': 'Wrong video?',
+    },
+    'sso_or': {
+      'kk': 'немесе',
+      'ru': 'или',
+      'en': 'or',
+    },
+    'sso_terms': {
+      'kk': 'Пайдалану шарттары',
+      'ru': 'Условия использования',
+      'en': 'Terms of Use',
+    },
+    'sso_privacy': {
+      'kk': 'Құпиялылық саясаты',
+      'ru': 'Политика конфиденциальности',
+      'en': 'Privacy Policy',
+    },
+    'avatar_url_optional': {
+      'kk': 'Avatar URL (міндетті емес)',
+      'ru': 'URL аватара (необязательно)',
+      'en': 'Avatar URL (optional)',
+    },
+    'auth_account_blocked': {
+      'kk': 'Сіздің аккаунтыңыз бұғатталған',
+      'ru': 'Ваш аккаунт заблокирован',
+      'en': 'Your account is blocked',
+    },
+    'auth_register_error': {
+      'kk': 'Тіркелу қатесі',
+      'ru': 'Ошибка регистрации',
+      'en': 'Registration error',
+    },
+    'auth_login_error': {
+      'kk': 'Кіру қатесі',
+      'ru': 'Ошибка входа',
+      'en': 'Sign in error',
+    },
+    'auth_google_error': {
+      'kk': 'Google Auth қатесі',
+      'ru': 'Ошибка Google Auth',
+      'en': 'Google Auth error',
+    },
+    'sso_login_upper': {
+      'kk': 'КІРУ',
+      'ru': 'ВОЙТИ',
+      'en': 'SIGN IN',
+    },
+    'sso_forgot_upper': {
+      'kk': 'ҚҰПИЯСӨЗДІ ҰМЫТТЫҢЫЗ БА?',
+      'ru': 'ЗАБЫЛИ ПАРОЛЬ?',
+      'en': 'FORGOT PASSWORD?',
+    },
+    'sso_create_account_upper': {
+      'kk': 'АККАУНТ ЖАСАУ',
+      'ru': 'СОЗДАТЬ АККАУНТ',
+      'en': 'CREATE ACCOUNT',
+    },
+    'sso_register_title': {
+      'kk': 'Тіркелу',
+      'ru': 'Регистрация',
+      'en': 'Sign Up',
+    },
+    'sso_name_label': {
+      'kk': 'Аты-жөні',
+      'ru': 'Имя',
+      'en': 'Name',
+    },
+    'sso_register_continue_upper': {
+      'kk': 'ТІРКЕЛУ / ЖАЛҒАСТЫРУ',
+      'ru': 'РЕГИСТРАЦИЯ / ДАЛЕЕ',
+      'en': 'SIGN UP / CONTINUE',
+    },
+    'sso_have_account_upper': {
+      'kk': 'АККАУНТЫҢЫЗ БАР МА? ',
+      'ru': 'УЖЕ ЕСТЬ АККАУНТ? ',
+      'en': 'ALREADY HAVE AN ACCOUNT? ',
+    },
+    'sso_finish_register_upper': {
+      'kk': 'ТІРКЕЛУДІ АЯҚТАУ',
+      'ru': 'ЗАВЕРШИТЬ РЕГИСТРАЦИЮ',
+      'en': 'COMPLETE REGISTRATION',
+    },
+    'sso_select_min_genres_upper': {
+      'kk': 'КЕМІНДЕ 3 ЖАНР ТАҢДАҢЫЗ ({count}/3)',
+      'ru': 'ВЫБЕРИТЕ МИНИМУМ 3 ЖАНРА ({count}/3)',
+      'en': 'SELECT AT LEAST 3 GENRES ({count}/3)',
+    },
+    'notif_badge_system': {
+      'kk': 'Жүйелік',
+      'ru': 'Системное',
+      'en': 'System',
+    },
+    'downloads_clear_confirm_all': {
+      'kk': 'Барлық жүктелген және жүктелу үстіндегі сериялар өшірілсін бе?',
+      'ru': 'Удалить все скачанные и текущие загрузки?',
+      'en': 'Delete all downloaded and active episodes?',
+    },
+    'downloads_category_empty': {
+      'kk': 'Бұл санатта жүктелген бөлімдер жоқ',
+      'ru': 'В этой категории нет скачанных серий',
+      'en': 'No downloaded episodes in this category',
+    },
+    'downloads_ready_word': {
+      'kk': 'дайын',
+      'ru': 'готово',
+      'en': 'ready',
+    },
+    'downloads_active_word': {
+      'kk': 'жүктелуде',
+      'ru': 'активных',
+      'en': 'active',
+    },
+    'downloads_ep_unit': {
+      'kk': 'бөлім',
+      'ru': 'серия',
+      'en': 'ep',
+    },
+    'downloads_eps_unit': {
+      'kk': 'бөлім',
+      'ru': 'серий',
+      'en': 'eps',
+    },
+    'profile_avatar_custom_hint': {
+      'kk': 'Сурет сілтемесі (https://...) немесе файл жолы',
+      'ru': 'Ссылка на фото (https://...) или путь к файлу',
+      'en': 'Image URL (https://...) or local file path',
+    },
+    'season_episodes_label': {
+      'kk': '{season}-маусым ({eps})',
+      'ru': '{season} сезон ({eps})',
+      'en': 'Season {season} ({eps})',
+    },
+    'episode_1_movie': {
+      'kk': '1-серия • Толық фильм',
+      'ru': '1 серия • Полнометражный фильм',
+      'en': 'Episode 1 • Feature Film',
+    },
+    'movie_with_year': {
+      'kk': 'Фильм • {year}',
+      'ru': 'Фильм • {year}',
+      'en': 'Movie • {year}',
+    },
+    'movie_full_pair': {
+      'kk': 'Фильм • Толық фильм',
+      'ru': 'Фильм • Полнометражный фильм',
+      'en': 'Movie • Feature Film',
+    },
+    'action_view_detail': {
+      'kk': 'Аниме бетін ашу',
+      'ru': 'Открыть страницу аниме',
+      'en': 'Open anime page',
+    },
+    'extra_studios_kodik_sub': {
+      'kk': 'Студийная Банда, Dream Cast, AniDUB және т.б.',
+      'ru': 'Студийная Банда, Dream Cast, AniDUB и др.',
+      'en': 'Studio Banda, Dream Cast, AniDUB & more',
+    },
+    'player_kodik_studios_header': {
+      'kk': 'Kodik (Студиялар)',
+      'ru': 'Kodik (Студии)',
+      'en': 'Kodik (Studios)',
+    },
+    'player_kodik_shield_active': {
+      'kk': 'Жарнама мен қалқымалы терезелер бұғатталған',
+      'ru': 'Реклама и всплывающие окна заблокированы',
+      'en': 'Ads & popups blocked',
+    },
+    'player_kodik_desktop_hint': {
+      'kk': 'Kodik плеері веб-браузер мен Android нұсқасында іштей ашылады',
+      'ru': 'Плеер Kodik открывается встроенно в браузере и Android',
+      'en': 'Kodik player opens embedded on Web and Android',
+    },
+    'player_kodik_voice_tag': {
+      'kk': 'Дыбыстама',
+      'ru': 'Озвучка',
+      'en': 'Dub',
+    },
+    'player_kodik_sub_tag': {
+      'kk': 'Субтитр',
+      'ru': 'Субтитры',
+      'en': 'Sub',
+    },
+    'rating_label': {
+      'kk': 'Рейтинг',
+      'ru': 'Рейтинг',
+      'en': 'Rating',
+    },
+    'new_episode_badge_line': {
+      'kk': 'Жаңа • {num}-серия',
+      'ru': 'Новая • {num} серия',
+      'en': 'New • Episode {num}',
+    },
+    'player_next_episode_short': {
+      'kk': 'Келесі серия',
+      'ru': 'Следующая серия',
+      'en': 'Next Episode',
+    },
+    'player_fullscreen_btn': {
+      'kk': 'Толық экран',
+      'ru': 'Полный экран',
+      'en': 'Fullscreen',
+    },
+    'detail_episodes_column_title': {
+      'kk': 'Сериялар ({count})',
+      'ru': 'Серии ({count})',
+      'en': 'Episodes ({count})',
+    },
+    'detail_select_episode_hint': {
+      'kk': 'Көру үшін серияны таңдаңыз',
+      'ru': 'Выберите серию для просмотра',
+      'en': 'Select an episode to watch',
+    },
+    'nav_home_short': {
+      'kk': 'Басты',
+      'ru': 'Главная',
+      'en': 'Home',
+    },
+    'title_popular_anime': {
+      'kk': 'Танымал анимелер',
+      'ru': 'Популярные аниме',
+      'en': 'Popular Anime',
+    },
+    'title_top_rated_short': {
+      'kk': 'Үздік рейтинг',
+      'ru': 'Топ рейтинга',
+      'en': 'Top Rated',
+    },
   };
 
-  /// Жанрлардың API мәндерін (Action, Sci-Fi, т.б.) 3 тілде көрсету картасы.
-  /// API сұраныстары әрқашан ағылшынша мәнді қолданады.
+  /// Жанр атауларының 3 тілдегі аудармасы (AniList ағылшын кілттері бойынша).
   static const Map<String, Map<String, String>> _genreTranslations = {
     'Action': {
       'kk': 'Экшен',
@@ -2637,7 +3488,7 @@ class AppLocalizations {
       'en': 'Mystery',
     },
     'Supernatural': {
-      'kk': 'Тыلسым күштер',
+      'kk': 'Тылсым күштер',
       'ru': 'Сверхъестественное',
       'en': 'Supernatural',
     },
@@ -2819,6 +3670,69 @@ class AppLocalizations {
 
   static const LocalizationsDelegate<AppLocalizations> delegate =
       _AppLocalizationsDelegate();
+
+  /// Салыстырмалы шығу уақытын 3 тілде пішімдеу
+  /// (мысалы: "24 сағат бұрын" / "24 часа назад" / "24 hours ago").
+  static String formatRelativeTime(int airingAtUnix, [String? langOverride]) {
+    if (airingAtUnix <= 0) {
+      return t('rel_time_just_now', langOverride);
+    }
+    final String lang = langOverride ?? localeNotifier.currentLanguage;
+    final int nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final int diff = nowSec - airingAtUnix;
+    if (diff < 60) {
+      return t('rel_time_just_now', lang);
+    }
+    final int minutes = diff ~/ 60;
+    if (minutes < 60) {
+      if (lang == 'en') {
+        return minutes == 1 ? '1 minute ago' : '$minutes minutes ago';
+      }
+      if (lang == 'ru') {
+        final int mod10 = minutes % 10;
+        final int mod100 = minutes % 100;
+        final String unit = (mod10 == 1 && mod100 != 11)
+            ? 'минуту'
+            : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
+                ? 'минуты'
+                : 'минут';
+        return '$minutes $unit назад';
+      }
+      return '$minutes минут бұрын';
+    }
+    final int hours = diff ~/ 3600;
+    if (hours <= 48) {
+      if (lang == 'en') {
+        return hours == 1 ? '1 hour ago' : '$hours hours ago';
+      }
+      if (lang == 'ru') {
+        final int mod10 = hours % 10;
+        final int mod100 = hours % 100;
+        final String unit = (mod10 == 1 && mod100 != 11)
+            ? 'час'
+            : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
+                ? 'часа'
+                : 'часов';
+        return '$hours $unit назад';
+      }
+      return '$hours сағат бұрын';
+    }
+    final int days = diff ~/ 86400;
+    if (lang == 'en') {
+      return days == 1 ? '1 day ago' : '$days days ago';
+    }
+    if (lang == 'ru') {
+      final int mod10 = days % 10;
+      final int mod100 = days % 100;
+      final String unit = (mod10 == 1 && mod100 != 11)
+          ? 'день'
+          : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
+              ? 'дня'
+              : 'дней';
+      return '$days $unit назад';
+    }
+    return '$days күн бұрын';
+  }
 }
 
 class _AppLocalizationsDelegate

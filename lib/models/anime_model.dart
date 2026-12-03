@@ -163,6 +163,147 @@ class AnimeSeasonItem {
   String displayTitle([String? langCode]) => title.trim();
 }
 
+/// Франшизаның бір бөлімі: Маусым (`SEASON`) немесе Толықметражды Фильм (`MOVIE`).
+/// Деректер 100% AniList `relations` графынан алынады (0% сурет).
+class FranchiseItem {
+  final int anilistId;
+  final int? idMal;
+  final String type; // 'SEASON' | 'MOVIE'
+  final String format; // 'TV' | 'MOVIE'
+  final int seasonNumber;
+  final String label; // '1-маусым' | 'Фильм'
+  final String badge;
+  final String title;
+  final String englishTitle;
+  final String romajiTitle;
+  final String year;
+  final int episodesCount;
+  final int duration;
+  final double? rating;
+
+  const FranchiseItem({
+    required this.anilistId,
+    this.idMal,
+    required this.type,
+    required this.format,
+    required this.seasonNumber,
+    required this.label,
+    required this.badge,
+    required this.title,
+    this.englishTitle = '',
+    this.romajiTitle = '',
+    this.year = '',
+    this.episodesCount = 1,
+    this.duration = 24,
+    this.rating,
+  });
+
+  bool get isMovie =>
+      type.toUpperCase() == 'MOVIE' || format.toUpperCase() == 'MOVIE';
+
+  static FranchiseItem? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final int? alId = (raw['anilistId'] is num)
+        ? (raw['anilistId'] as num).toInt()
+        : int.tryParse('${raw['anilistId'] ?? raw['id'] ?? ''}');
+    if (alId == null || alId <= 0) return null;
+    final String type = (raw['type'] ?? 'SEASON').toString().toUpperCase();
+    final String format =
+        (raw['format'] ?? (type == 'MOVIE' ? 'MOVIE' : 'TV'))
+            .toString()
+            .toUpperCase();
+    final int sNum = (raw['seasonNumber'] is num)
+        ? (raw['seasonNumber'] as num).toInt()
+        : (int.tryParse('${raw['seasonNumber'] ?? 0}') ?? 0);
+    final String title = (raw['title'] ?? '').toString().trim();
+    return FranchiseItem(
+      anilistId: alId,
+      idMal: (raw['idMal'] is num) ? (raw['idMal'] as num).toInt() : null,
+      type: type,
+      format: format,
+      seasonNumber: sNum,
+      label: (raw['label'] ?? (type == 'MOVIE' ? 'Фильм' : '$sNum-маусым'))
+          .toString()
+          .trim(),
+      badge: (raw['badge'] ?? (type == 'MOVIE' ? 'Фильм' : '$sNum-маусым'))
+          .toString()
+          .trim(),
+      title: title.isNotEmpty ? title : 'Anime #$alId',
+      englishTitle: (raw['englishTitle'] ?? title).toString().trim(),
+      romajiTitle: (raw['romajiTitle'] ?? title).toString().trim(),
+      year: (raw['year'] ?? '').toString().trim(),
+      episodesCount: (raw['episodesCount'] is num)
+          ? (raw['episodesCount'] as num).toInt()
+          : (type == 'MOVIE' ? 1 : 12),
+      duration: (raw['duration'] is num)
+          ? (raw['duration'] as num).toInt()
+          : (type == 'MOVIE' ? 105 : 24),
+      rating: (raw['rating'] is num) ? (raw['rating'] as num).toDouble() : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'anilistId': anilistId,
+        if (idMal != null) 'idMal': idMal,
+        'type': type,
+        'format': format,
+        'seasonNumber': seasonNumber,
+        'label': label,
+        'badge': badge,
+        'title': title,
+        'englishTitle': englishTitle,
+        'romajiTitle': romajiTitle,
+        'year': year,
+        'episodesCount': episodesCount,
+        'duration': duration,
+        if (rating != null) 'rating': rating,
+      };
+}
+
+/// Келесі серияның шығу уақыты (AniList GraphQL, 100% суретсіз).
+class NextAiringInfo {
+  final int episode;
+  final int airingAt;
+  final int timeUntilAiring;
+
+  const NextAiringInfo({
+    required this.episode,
+    required this.airingAt,
+    required this.timeUntilAiring,
+  });
+
+  static NextAiringInfo? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final int? ep = (raw['episode'] is num)
+        ? (raw['episode'] as num).toInt()
+        : int.tryParse((raw['episode'] ?? '').toString());
+    final int? at = (raw['airingAt'] is num)
+        ? (raw['airingAt'] as num).toInt()
+        : int.tryParse((raw['airingAt'] ?? '').toString());
+    if (ep == null || ep <= 0 || at == null || at <= 0) return null;
+    final int until = (raw['timeUntilAiring'] is num)
+        ? (raw['timeUntilAiring'] as num).toInt()
+        : (at - DateTime.now().millisecondsSinceEpoch ~/ 1000).clamp(0, 1 << 30);
+    return NextAiringInfo(
+      episode: ep,
+      airingAt: at,
+      timeUntilAiring: until < 0 ? 0 : until,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'episode': episode,
+        'airingAt': airingAt,
+        'timeUntilAiring': timeUntilAiring,
+      };
+
+  Duration get remaining {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final diff = airingAt - nowSec;
+    return Duration(seconds: diff > 0 ? diff : 0);
+  }
+}
+
 /// AniList GraphQL құрылымына бейімделген таза деректер моделі.
 class AnimeModel {
   static const String defaultVideoUrl = '';
@@ -192,6 +333,10 @@ class AnimeModel {
   final String studioName;
   final List<StreamingEpisodeInfo> streamingEpisodes;
   final List<SeasonRelationEdge> relationEdges;
+  final List<FranchiseItem> franchiseItems;
+  final NextAiringInfo? nextAiring;
+  final String? broadcastDay;
+  final String? broadcastTimeAlmaty;
 
   const AnimeModel({
     required this.id,
@@ -223,6 +368,10 @@ class AnimeModel {
     String? studio,
     this.streamingEpisodes = const [],
     this.relationEdges = const [],
+    this.franchiseItems = const [],
+    this.nextAiring,
+    this.broadcastDay,
+    this.broadcastTimeAlmaty,
     String? statusBadge,
   })  : posterUrl = posterUrl ?? imageUrl ?? '',
         coverUrl = coverUrl ?? coverImageUrl ?? bannerUrl ?? '',
@@ -434,6 +583,21 @@ class AnimeModel {
       }
     }
 
+    final List<FranchiseItem> parsedFranchise = [];
+    if (json['franchiseItems'] is List) {
+      for (final rawItem in json['franchiseItems'] as List) {
+        final f = FranchiseItem.fromJson(rawItem);
+        if (f != null) parsedFranchise.add(f);
+      }
+    }
+
+    final NextAiringInfo? nextAiring =
+        NextAiringInfo.fromJson(json['nextAiring'] ?? json['nextAiringEpisode']);
+    final String? broadcastDay = _nonEmpty(json['broadcastDay']?.toString());
+    final String? broadcastTimeAlmaty = _nonEmpty(
+      (json['broadcastTimeAlmaty'] ?? json['broadcastTimeJst'])?.toString(),
+    );
+
     return AnimeModel(
       id: id,
       idMal: idMal,
@@ -460,6 +624,10 @@ class AnimeModel {
       studio: resolvedStudio,
       streamingEpisodes: streamingList,
       relationEdges: relEdges,
+      franchiseItems: parsedFranchise,
+      nextAiring: nextAiring,
+      broadcastDay: broadcastDay,
+      broadcastTimeAlmaty: broadcastTimeAlmaty,
     );
   }
 
@@ -488,6 +656,12 @@ class AnimeModel {
       'duration': duration,
       'studio': studioName,
       'streamingEpisodes': streamingEpisodes.map((e) => e.toJson()).toList(),
+      if (franchiseItems.isNotEmpty)
+        'franchiseItems': franchiseItems.map((e) => e.toJson()).toList(),
+      if (nextAiring != null) 'nextAiring': nextAiring!.toJson(),
+      if (broadcastDay != null) 'broadcastDay': broadcastDay,
+      if (broadcastTimeAlmaty != null)
+        'broadcastTimeAlmaty': broadcastTimeAlmaty,
     };
   }
 
@@ -521,6 +695,10 @@ class AnimeModel {
     String? studio,
     List<StreamingEpisodeInfo>? streamingEpisodes,
     List<SeasonRelationEdge>? relationEdges,
+    List<FranchiseItem>? franchiseItems,
+    NextAiringInfo? nextAiring,
+    String? broadcastDay,
+    String? broadcastTimeAlmaty,
   }) {
     return AnimeModel(
       id: id ?? this.id,
@@ -552,6 +730,10 @@ class AnimeModel {
       studio: studio ?? studioName,
       streamingEpisodes: streamingEpisodes ?? this.streamingEpisodes,
       relationEdges: relationEdges ?? this.relationEdges,
+      franchiseItems: franchiseItems ?? this.franchiseItems,
+      nextAiring: nextAiring ?? this.nextAiring,
+      broadcastDay: broadcastDay ?? this.broadcastDay,
+      broadcastTimeAlmaty: broadcastTimeAlmaty ?? this.broadcastTimeAlmaty,
     );
   }
 
