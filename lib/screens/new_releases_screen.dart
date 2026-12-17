@@ -8,6 +8,7 @@ import '../core/theme/app_colors.dart';
 import '../data/api_service.dart';
 import '../data/bookmark_state.dart';
 import '../widgets/mascot_empty_state.dart';
+import '../widgets/screen_skeletons.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
 import 'anime_detail_screen.dart';
@@ -170,12 +171,10 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
         )
         .toList();
 
-    final List<NewReleaseItem> last24h = freshWeekItems
-        .where((i) => (nowSec - i.airingAt) <= 86400)
-        .toList();
-    final List<NewReleaseItem> thisWeek = freshWeekItems
-        .where((i) => (nowSec - i.airingAt) > 86400)
-        .toList();
+    final List<NewReleaseItem> last24h =
+        freshWeekItems.where((i) => (nowSec - i.airingAt) <= 86400).toList();
+    final List<NewReleaseItem> thisWeek =
+        freshWeekItems.where((i) => (nowSec - i.airingAt) > 86400).toList();
 
     return ListenableBuilder(
       listenable: localeNotifier,
@@ -223,15 +222,17 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
               ),
 
               if (_isLoading)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: AppLoadingState(),
+                SliverToBoxAdapter(
+                  child: PosterGridSkeleton(
+                    isDesktop: MediaQuery.sizeOf(context).width >= 600,
+                    shrinkWrap: true,
+                  ),
                 )
               else if (_errorMessage != null && freshWeekItems.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: MascotEmptyState(
-                    assetPath: 'assets/images/empty_error.gif',
+                    assetPath: 'assets/images/empty_error.webp',
                     fallbackIcon: Icons.wifi_off_rounded,
                     title:
                         _errorMessage ?? AppLocalizations.t('error_load_data'),
@@ -243,7 +244,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: MascotEmptyState(
-                    assetPath: 'assets/images/empty_search.gif',
+                    assetPath: 'assets/images/empty_search.webp',
                     fallbackIcon: Icons.new_releases_outlined,
                     title: AppLocalizations.t('new_releases_empty'),
                     actionLabel: AppLocalizations.t('retry'),
@@ -370,11 +371,11 @@ class _NewReleaseCardState extends State<_NewReleaseCard> {
               children: [
                 Expanded(
                   child: Text(
-                    item.title,
+                    item.toAnimeModel().displayTitle(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.lato(
-                      color: Colors.white,
+                      color: AppColors.of(context).primaryText,
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                       height: 1.25,
@@ -517,7 +518,9 @@ class _NewReleaseCardState extends State<_NewReleaseCard> {
             const SizedBox(height: 3),
             // 2-жол: «Жаңа • 7-серия» және шыққан уақыты («4 сағат бұрын» / «2 күн бұрын»)
             Text(
-              '${AppLocalizations.tp('new_episode_badge_line', {'num': '${item.episode}'})} • ${widget.relativeTime}',
+              '${AppLocalizations.tp('new_episode_badge_line', {
+                    'num': '${item.episode}'
+                  })} • ${widget.relativeTime}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.lato(

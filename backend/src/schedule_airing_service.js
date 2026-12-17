@@ -4,14 +4,16 @@ const fs = require('fs');
 const path = require('path');
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
-const TMDB_IMG_W780 = 'https://image.tmdb.org/t/p/w780';
-const TMDB_IMG_ORIGINAL = 'https://image.tmdb.org/t/p/original';
+const TMDB_IMG_PREFIX = 'https://image.tmdb.org/t/p/';
+const TMDB_IMG_W342 = 'https://image.tmdb.org/t/p/w342';
+const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_W1280 = 'https://image.tmdb.org/t/p/w1280';
 const JIKAN_BASE = 'https://api.jikan.moe/v4';
 const ARM_BASE = 'https://arm.haglund.dev/api/v2';
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 
 const SCHEDULE_CACHE_PATH = path.join(__dirname, '..', 'data', 'schedule_cache.json');
-const SCHEDULE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const SCHEDULE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours RAM + disk TTL
 const NEXT_AIRING_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const ARM_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const JIKAN_RATE_LIMIT_MS = 350;
@@ -441,9 +443,10 @@ async function enrichScheduleItemFromTmdb(tmdbId) {
     (clean4k[0] && clean4k[0].file_path) ||
     String(ruData?.backdrop_path || enData?.backdrop_path || '').trim();
 
-  const posterUrl = `${TMDB_IMG_W780}${posterPath}`;
+  const posterUrl = `${TMDB_IMG_W500}${posterPath}`;
+  const posterThumbUrl = `${TMDB_IMG_W342}${posterPath}`;
   const backdropUrl = bestBackdropPath.startsWith('/')
-    ? `${TMDB_IMG_ORIGINAL}${bestBackdropPath}`
+    ? `${TMDB_IMG_W1280}${bestBackdropPath}`
     : '';
 
   const titleEn = String(enData?.name || ruData?.name || '').trim();
@@ -464,6 +467,7 @@ async function enrichScheduleItemFromTmdb(tmdbId) {
     titleRu,
     originalTitle,
     posterUrl,
+    posterThumbUrl,
     backdropUrl,
     rating: Number(ref.vote_average || 0) > 0 ? Number(Number(ref.vote_average).toFixed(1)) : 0,
     year: String(ref.first_air_date || '').slice(0, 4),
@@ -497,13 +501,21 @@ async function getDaySchedule(dayInput, { forceRefresh = false } = {}) {
       diskEntry.items.length > 0 &&
       Date.now() - Number(diskEntry.updatedAt || 0) < SCHEDULE_TTL_MS
     ) {
-      // Ensure cached items still pass strict TMDB w780 check
-      const validDisk = diskEntry.items.filter(
-        (it) =>
-          it &&
-          typeof it.posterUrl === 'string' &&
-          it.posterUrl.startsWith(TMDB_IMG_W780),
-      );
+      const validDisk = diskEntry.items
+        .filter(
+          (it) =>
+            it &&
+            typeof it.posterUrl === 'string' &&
+            it.posterUrl.startsWith(TMDB_IMG_PREFIX),
+        )
+        .map((it) => ({
+          ...it,
+          posterUrl: it.posterUrl.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W500}/`),
+          posterThumbUrl: it.posterUrl.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W342}/`),
+          backdropUrl: typeof it.backdropUrl === 'string'
+            ? it.backdropUrl.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W1280}/`)
+            : '',
+        }));
       if (validDisk.length > 0) {
         dayScheduleCache.set(day, {
           items: validDisk,
@@ -565,7 +577,7 @@ async function getDaySchedule(dayInput, { forceRefresh = false } = {}) {
           if (!mapped?.tmdbId) return null;
 
           const tmdbMeta = await enrichScheduleItemFromTmdb(mapped.tmdbId);
-          if (!tmdbMeta || !tmdbMeta.posterUrl.startsWith(TMDB_IMG_W780)) {
+          if (!tmdbMeta || !tmdbMeta.posterUrl.startsWith(TMDB_IMG_PREFIX)) {
             return null;
           }
 

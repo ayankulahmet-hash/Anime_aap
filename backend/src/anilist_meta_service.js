@@ -325,6 +325,7 @@ async function buildFranchiseItems(rootAnilistId, { forceRefresh = false } = {})
   // BFS along main franchise spine (TV PREQUEL/SEQUEL + SPECIAL finale bridges + PARENT/ALTERNATIVE/SUMMARY from a Movie)
   const visited = new Map(); // anilistId -> full media object
   const movieNodes = new Map(); // anilistId -> movie node summary
+  const sideStoryNodes = new Map(); // anilistId -> side story node summary
   const queue = [startMedia];
   visited.set(startMedia.anilistId, startMedia);
 
@@ -351,6 +352,13 @@ async function buildFranchiseItems(rootAnilistId, { forceRefresh = false } = {})
       ) {
         if (!movieNodes.has(node.anilistId)) {
           movieNodes.set(node.anilistId, node);
+        }
+      } else if (
+        rel === 'SIDE_STORY' &&
+        ['TV', 'OVA', 'ONA', 'SPECIAL'].includes(node.format)
+      ) {
+        if (!sideStoryNodes.has(node.anilistId)) {
+          sideStoryNodes.set(node.anilistId, node);
         }
       }
 
@@ -476,7 +484,37 @@ async function buildFranchiseItems(rootAnilistId, { forceRefresh = false } = {})
     };
   });
 
-  const franchiseItems = [...seasonItems, ...movieItems];
+  const sideStoryItems = Array.from(sideStoryNodes.values())
+    .filter((m) => !tvMap.has(m.anilistId) && !movieNodes.has(m.anilistId))
+    .sort((a, b) => {
+      const ya = Number(a.seasonYearNum || a.seasonYear || 9999);
+      const yb = Number(b.seasonYearNum || b.seasonYear || 9999);
+      if (ya !== yb) return ya - yb;
+      return a.anilistId - b.anilistId;
+    })
+    .map((m) => {
+      const cleanTitle = m.titleEnglish || m.titleRomaji || 'Side Story';
+      return {
+        anilistId: m.anilistId,
+        idMal: m.idMal || null,
+        type: 'SIDE_STORY',
+        format: m.format || 'OVA',
+        seasonNumber: 0,
+        label: 'Қосымша бөлім',
+        badge: 'Side Story',
+        title: cleanTitle,
+        englishTitle: m.titleEnglish || cleanTitle,
+        romajiTitle: m.titleRomaji || cleanTitle,
+        year: m.seasonYear ? String(m.seasonYear) : '',
+        episodesCount: m.episodes || 1,
+        duration: m.duration || 24,
+        rating: m.rating || null,
+        posterUrl: m.posterUrl || '',
+        bannerImage: m.bannerImage || '',
+      };
+    });
+
+  const franchiseItems = [...seasonItems, ...movieItems, ...sideStoryItems];
 
   // Cache for every member of the franchise so switching seasons/movies is 0ms!
   const expiresAt = Date.now() + FRANCHISE_TTL_MS;

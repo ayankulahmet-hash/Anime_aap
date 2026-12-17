@@ -1116,6 +1116,81 @@ async function handleGeneralProxy(req, res) {
   return proxyMediaRequest(req, res, '/api/proxy');
 }
 
+/**
+ * Streaming CORS-free Image Proxy (`/api/image-proxy`) for CORS-restricted domains
+ * (e.g. `assets.fanart.tv`). Streams directly via `Readable.fromWeb(body).pipe(res)`
+ * with strict 5-second timeout and 7-day immutable Cache-Control.
+ */
+async function handleImageProxy(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Accept, Origin, Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
+  const rawUrl = String(req.query.url || '').trim();
+  if (!isValidProxyTarget(rawUrl)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Жарамды сурет URL мекенжайы қажет',
+    });
+  }
+
+  try {
+    const upstream = await fetch(rawUrl, {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+      redirect: 'follow',
+      signal: createTimeoutSignal(5000),
+      headers: {
+        'User-Agent': CHROME_USER_AGENT,
+        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8',
+      },
+    });
+
+    if (!upstream.ok) {
+      return res.status(upstream.status).end();
+    }
+
+    res.status(200);
+    const contentType = upstream.headers.get('content-type') || 'image/png';
+    const contentLength = upstream.headers.get('content-length');
+    const etag = upstream.headers.get('etag');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    if (etag) res.setHeader('ETag', etag);
+
+    if (req.method === 'HEAD' || !upstream.body) {
+      return res.end();
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body);
+    res.on('close', () => {
+      try {
+        nodeStream.destroy();
+      } catch (_) {}
+    });
+    nodeStream.on('error', () => {
+      try {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      } catch (_) {}
+    });
+    return nodeStream.pipe(res);
+  } catch (err) {
+    if (!res.headersSent) {
+      return res.status(502).json({
+        success: false,
+        error: 'Суретті проксилеу қатесі',
+        details: err.message,
+      });
+    }
+    return res.end();
+  }
+}
+
 function assTimeToVtt(assTime) {
   const m = String(assTime || '')
     .trim()
@@ -1288,6 +1363,7 @@ module.exports = {
   resolveAniZoneBySlug,
   resolveExternalAnimeStream,
   handleGeneralProxy,
+  handleImageProxy,
   handleHlsProxy,
   handleSubtitleProxy,
 };

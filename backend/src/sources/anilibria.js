@@ -20,11 +20,11 @@ const ANILIBRIA_V3_BASE = 'https://api.anilibria.tv/v3';
 
 // RAM-only caches:
 // - Positive merged episode map cache: 30 minutes
-// - Negative miss cache: max 15 minutes (NEVER persisted to disk as "none")
+// - Negative miss cache: 5 minutes (NEVER persisted to disk as "none")
 const mergedSeriesCache = new Map();
 const negativeMissCache = new Map();
 const POSITIVE_CACHE_TTL_MS = 30 * 60 * 1000;
-const NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000;
+const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function isReleaseBlocked(release) {
   if (!release || typeof release !== 'object') return false;

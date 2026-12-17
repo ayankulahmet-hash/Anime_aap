@@ -1,13 +1,72 @@
 'use strict';
 
-const SOURCE_TIMEOUT_MS = 7000;
+const SOURCE_TIMEOUT_MS = 3800;
+const POSITIVE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const NEGATIVE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-// In-memory cache: malId -> { russian, names, expiresAt }
-const shikimoriTitleCache = new Map();
-const SHIKIMORI_TTL_MS = 6 * 60 * 60 * 1000;
+/**
+ * RAM-only bounded TTL cache (never writes to PostgreSQL).
+ * Supports distinct TTLs for hits (30m) vs misses (5m), capped at maxEntries (default 300).
+ */
+class BoundedRamCache {
+  constructor({ maxEntries = 300, defaultTtlMs = POSITIVE_TTL_MS } = {}) {
+    this.maxEntries = maxEntries;
+    this.defaultTtlMs = defaultTtlMs;
+    this.map = new Map();
+  }
+
+  get(key) {
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+      this.map.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  has(key) {
+    return this.get(key) !== undefined;
+  }
+
+  set(key, value, ttlMs = this.defaultTtlMs) {
+    if (this.map.has(key)) this.map.delete(key);
+    this.map.set(key, { value, expiresAt: Date.now() + ttlMs });
+    while (this.map.size > this.maxEntries) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.map.delete(oldestKey);
+    }
+    return value;
+  }
+
+  delete(key) {
+    this.map.delete(key);
+  }
+}
+
+function withTimeout(promise, ms = SOURCE_TIMEOUT_MS, fallbackValue = null) {
+  let timer = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallbackValue), ms);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallbackValue),
+    timeoutPromise,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+// RAM-only ID-bridge caches (max 300 entries, hit 30m / miss 5m)
+const shikimoriTitleCache = new BoundedRamCache({
+  maxEntries: 300,
+  defaultTtlMs: POSITIVE_TTL_MS,
+});
 
 function createTimeoutSignal(ms = SOURCE_TIMEOUT_MS) {
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
@@ -201,24 +260,29 @@ function scoreTitleSimilarity(candidateTitles, targetTitles) {
   return best;
 }
 
-// In-memory cache: anilistId -> malId (via ARM / Fribb)
-const anilistToMalCache = new Map();
+// RAM-only cache: anilistId -> malId (via ARM / Fribb)
+const anilistToMalCache = new BoundedRamCache({
+  maxEntries: 300,
+  defaultTtlMs: POSITIVE_TTL_MS,
+});
 
 async function resolveMalIdForAnilist(anilistId) {
   const numId = Number(anilistId || 0);
   if (!Number.isInteger(numId) || numId <= 0) return null;
-  if (anilistToMalCache.has(numId)) return anilistToMalCache.get(numId);
+  const cached = anilistToMalCache.get(numId);
+  if (cached !== undefined) return cached;
 
   const arm = await fetchJsonWithTimeout(
     `https://arm.haglund.dev/api/v2/anilist?id=${numId}`,
     {},
-    4000,
+    3500,
   );
   const mal = Number(arm?.myanimelist || 0);
   if (Number.isInteger(mal) && mal > 0) {
-    anilistToMalCache.set(numId, mal);
+    anilistToMalCache.set(numId, mal, POSITIVE_TTL_MS);
     return mal;
   }
+  anilistToMalCache.set(numId, null, NEGATIVE_TTL_MS);
   return null;
 }
 
@@ -247,8 +311,8 @@ async function resolveRussianTitle({
   if (!Number.isInteger(cleanMal) || cleanMal <= 0) return '';
 
   const cached = shikimoriTitleCache.get(cleanMal);
-  if (cached && Date.now() < cached.expiresAt) {
-    return cached.russian || '';
+  if (cached !== undefined) {
+    return cached || '';
   }
 
   const data = await fetchJsonWithTimeout(
@@ -259,16 +323,15 @@ async function resolveRussianTitle({
         Accept: 'application/json',
       },
     },
-    SOURCE_TIMEOUT_MS,
+    3500,
   );
 
   const ruTitle = String(data?.russian || '').trim();
-  if (ruTitle) {
-    shikimoriTitleCache.set(cleanMal, {
-      russian: ruTitle,
-      expiresAt: Date.now() + SHIKIMORI_TTL_MS,
-    });
-  }
+  shikimoriTitleCache.set(
+    cleanMal,
+    ruTitle,
+    ruTitle ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS,
+  );
   return ruTitle;
 }
 
@@ -304,7 +367,11 @@ function wrapSubtitleProxyUrl(proxyBaseUrl, rawUrl, { referer = '' } = {}) {
 
 module.exports = {
   SOURCE_TIMEOUT_MS,
+  POSITIVE_TTL_MS,
+  NEGATIVE_TTL_MS,
   BROWSER_USER_AGENT,
+  BoundedRamCache,
+  withTimeout,
   createTimeoutSignal,
   fetchJsonWithTimeout,
   decodeHtmlEntities,
@@ -314,6 +381,7 @@ module.exports = {
   hasCyrillic,
   buildMultiFallbackQueries,
   scoreTitleSimilarity,
+  resolveMalIdForAnilist,
   resolveRussianTitle,
   wrapProxyUrl,
   wrapSubtitleProxyUrl,

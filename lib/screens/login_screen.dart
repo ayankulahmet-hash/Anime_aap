@@ -9,6 +9,7 @@ import '../data/api_service.dart';
 import '../services/auth_service.dart';
 import '../utils/platform_layout.dart';
 import '../widgets/arigato_sso_components.dart';
+import '../widgets/micro_feedback.dart';
 import 'main_shell.dart';
 import 'onboarding_emotion_screen.dart';
 import 'onboarding_register_screen.dart';
@@ -43,53 +44,30 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _showErrorSnackBar(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            message,
-            style: GoogleFonts.lato(color: Colors.white),
-          ),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 3),
-        ),
-      );
+    ArigatoTopNotice.show(
+      context,
+      message: message,
+      isError: true,
+      duration: const Duration(seconds: 3),
+    );
   }
 
   Future<void> _onSocialLogin(String provider) async {
     if (!mounted) return;
-    final theme = Theme.of(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLocalizations.t('feature_unavailable_now'),
-            style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
-          ),
-          backgroundColor: theme.cardColor,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    ArigatoTopNotice.show(
+      context,
+      message: AppLocalizations.t('feature_unavailable_now'),
+      isError: false,
+      duration: const Duration(seconds: 2),
+    );
   }
 
   void _onForgotPassword() {
-    final theme = Theme.of(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLocalizations.t('login_forgot_toast'),
-            style: GoogleFonts.lato(color: theme.colorScheme.onSurface),
-          ),
-          backgroundColor: theme.cardColor,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    ArigatoTopNotice.show(
+      context,
+      message: AppLocalizations.t('login_forgot_toast'),
+      isError: false,
+    );
   }
 
   Future<void> _submitLogin() async {

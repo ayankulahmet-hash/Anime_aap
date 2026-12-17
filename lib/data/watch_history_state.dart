@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../core/localization/locale_provider.dart';
 import '../models/anime_model.dart';
 import 'api_service.dart';
+import 'russian_title_cache.dart';
 
 /// Бөлім бойынша көру прогресі мен тарихының моделі.
 class WatchProgressItem {
@@ -21,6 +22,7 @@ class WatchProgressItem {
     this.selectedLanguage,
     required this.updatedAt,
     this.watchedEpisodes = const [],
+    this.watchStatus = 'watching',
   });
 
   final String animeId;
@@ -34,6 +36,7 @@ class WatchProgressItem {
   final String? selectedLanguage;
   final DateTime updatedAt;
   final List<int> watchedEpisodes;
+  final String watchStatus;
 
   /// Прогресс (0.0 — 1.0 аралығында).
   double get progress {
@@ -47,9 +50,19 @@ class WatchProgressItem {
     return (durationSeconds - positionSeconds).clamp(0, durationSeconds);
   }
 
-  /// 85%-дан асса, серия толық қаралған болып саналады.
-  bool get isEpisodeCompleted =>
-      durationSeconds > 0 && (positionSeconds / durationSeconds) >= 0.85;
+  /// «5 минут ережесі»:
+  /// - 7 минут және одан ұзақ серия/фильмде: соңына <= 5 минут (300с) қалса бітірілген.
+  /// - 7 минуттан қысқа OVA/арнайы бөлімде: >= 85% қаралса бітірілген.
+  bool get isEpisodeCompleted {
+    if (durationSeconds >= 420) {
+      return remainingSeconds <= 300;
+    }
+    return durationSeconds > 0 && (positionSeconds / durationSeconds) >= 0.85;
+  }
+
+  /// «Көруді жалғастыру» қатарында көрсетілуі тиіс пе?
+  bool get isInContinueWatching =>
+      positionSeconds > 0 && watchStatus != 'completed';
 
   /// Тоқтаған секундтың пішімделген уақыты (MM:SS немесе H:MM:SS).
   String get formattedPosition => formatDurationSeconds(positionSeconds);
@@ -87,9 +100,20 @@ class WatchProgressItem {
 
   /// Локализацияланған атау.
   String displayTitle([String? langCode]) {
+    final String lang =
+        (langCode ?? localeNotifier.currentLanguage).trim().toLowerCase();
     if (anime != null) {
-      final localized = anime!.displayTitle(langCode).trim();
+      final localized = anime!.displayTitle(lang).trim();
       if (localized.isNotEmpty) return localized;
+    }
+    if (lang == 'kk') {
+      final kk = RussianTitleCache.getDisplay('kk', 'anime:$animeId:title');
+      if (kk != null && kk.trim().isNotEmpty) return kk.trim();
+      final ru = RussianTitleCache.getDisplay('ru', 'anime:$animeId:title');
+      if (ru != null && ru.trim().isNotEmpty) return ru.trim();
+    } else if (lang == 'ru') {
+      final ru = RussianTitleCache.getDisplay('ru', 'anime:$animeId:title');
+      if (ru != null && ru.trim().isNotEmpty) return ru.trim();
     }
     return title;
   }
@@ -106,6 +130,7 @@ class WatchProgressItem {
     String? selectedLanguage,
     DateTime? updatedAt,
     List<int>? watchedEpisodes,
+    String? watchStatus,
   }) {
     return WatchProgressItem(
       animeId: animeId ?? this.animeId,
@@ -119,6 +144,7 @@ class WatchProgressItem {
       selectedLanguage: selectedLanguage ?? this.selectedLanguage,
       updatedAt: updatedAt ?? this.updatedAt,
       watchedEpisodes: watchedEpisodes ?? this.watchedEpisodes,
+      watchStatus: watchStatus ?? this.watchStatus,
     );
   }
 
@@ -135,6 +161,7 @@ class WatchProgressItem {
       if (selectedLanguage != null) 'selectedLanguage': selectedLanguage,
       'updatedAt': updatedAt.toIso8601String(),
       'watchedEpisodes': watchedEpisodes,
+      'watchStatus': watchStatus,
     };
   }
 
@@ -186,31 +213,68 @@ class WatchProgressItem {
       updatedAt: DateTime.tryParse((json['updatedAt'] ?? '').toString()) ??
           DateTime.fromMillisecondsSinceEpoch(0),
       watchedEpisodes: List<int>.unmodifiable(watched),
+      watchStatus: (json['watchStatus'] ?? json['watch_status'] ?? 'watching')
+          .toString(),
     );
   }
 }
 
 /// "Көруді жалғастыру" және Қаралған сериялар тарихын басқаратын глобал күй.
 class WatchHistoryState extends ChangeNotifier {
-  static const String _storageKey = 'arigato_watch_history_v1';
   static const double completionThreshold = 0.85;
+
+  static String get _activeEmail =>
+      ApiService.activeUserEmail.trim().toLowerCase();
+
+  static String? get _storageKey =>
+      _activeEmail.isEmpty ? null : 'lib_${_activeEmail}_history';
 
   final List<WatchProgressItem> _items = [];
   bool _isInitialized = false;
+  int _mutationGen = 0;
 
   bool get isInitialized => _isInitialized;
 
   /// Ең соңғы қаралған аниме бірінші тұратындай сұрыпталған тарих тізімі.
-  List<WatchProgressItem> get items => List<WatchProgressItem>.unmodifiable(_items);
+  List<WatchProgressItem> get items =>
+      List<WatchProgressItem>.unmodifiable(_items);
 
-  /// `SharedPreferences`-тен тарихты жүктеу.
+  /// Басты беттегі «Көруді жалғастыру» қатары (тек бітірілмеген, тоқтаған уақыты бар жазбалар).
+  List<WatchProgressItem> get continueWatchingItems =>
+      List<WatchProgressItem>.unmodifiable(
+        _items.where((i) => i.isInContinueWatching),
+      );
+
+  /// Аккаунттан шыққанда (`logout`) немесе аккаунт ауыстырғанда жадтағы тарихты лезде тазалайды.
+  void clearMemoryOnly() {
+    _mutationGen++;
+    _items.clear();
+    notifyListeners();
+  }
+
+  /// `SharedPreferences` (`history_${email}`) және серверден тарихты жүктеу.
   Future<void> init() => loadHistory();
 
   Future<void> loadHistory() async {
+    final String activeEmail = _activeEmail;
+    final String? key = _storageKey;
+    // Қонақ болса — жадтағы тізімді тазалап, ешкімнің тарихын көрсетпейміз
+    if (activeEmail.isEmpty || key == null) {
+      _mutationGen++;
+      _items.clear();
+      _isInitialized = true;
+      notifyListeners();
+      return;
+    }
+
+    _mutationGen++;
+    final int loadGen = _mutationGen;
+    _items.clear();
+
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? rawJson = prefs.getString(_storageKey);
-      _items.clear();
+      if (_activeEmail != activeEmail || _mutationGen != loadGen) return;
+      final String? rawJson = prefs.getString(key);
       if (rawJson != null && rawJson.trim().isNotEmpty) {
         final dynamic decoded = jsonDecode(rawJson);
         if (decoded is List) {
@@ -236,36 +300,19 @@ class WatchHistoryState extends ChangeNotifier {
       _isInitialized = true;
     }
 
-    // Node.js серверінен (`GET /api/history`) синхрондау (offline болса, локалды дерек сақталады)
-    final List<WatchProgressItem>? remoteItems = await ApiService.fetchHistory();
-    if (remoteItems != null && remoteItems.isNotEmpty) {
-      final Map<String, WatchProgressItem> merged = {
-        for (final local in _items) local.animeId: local,
-      };
+    // Серверден тек осы аккаунттың жеке тарихын жүктеу (ескі аккаунтпен араластырмайды)
+    final List<WatchProgressItem>? remoteItems =
+        await ApiService.fetchHistory();
+    if (_activeEmail != activeEmail || _mutationGen != loadGen) return;
+    if (remoteItems != null) {
+      final Map<String, WatchProgressItem> synced = {};
       for (final remote in remoteItems) {
         if (!ApiService.isValidAnilistId(remote.animeId)) continue;
-        final existing = merged[remote.animeId];
-        if (existing == null) {
-          merged[remote.animeId] = remote;
-        } else {
-          final Set<int> combinedWatched = {
-            ...existing.watchedEpisodes,
-            ...remote.watchedEpisodes,
-          };
-          final List<int> sortedWatched = combinedWatched.toList()..sort();
-          final WatchProgressItem newer =
-              remote.updatedAt.isAfter(existing.updatedAt) ? remote : existing;
-          final WatchProgressItem older =
-              identical(newer, remote) ? existing : remote;
-          merged[remote.animeId] = newer.copyWith(
-            anime: newer.anime ?? older.anime,
-            watchedEpisodes: List<int>.unmodifiable(sortedWatched),
-          );
-        }
+        synced[remote.animeId] = remote;
       }
       _items
         ..clear()
-        ..addAll(merged.values)
+        ..addAll(synced.values)
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       notifyListeners();
       await _persist();
@@ -307,6 +354,7 @@ class WatchHistoryState extends ChangeNotifier {
   }) async {
     final String cleanId = animeId.trim();
     if (!ApiService.isValidAnilistId(cleanId)) return;
+    _mutationGen++;
 
     final int safeEp = episodeNumber < 1 ? 1 : episodeNumber;
     final int safeDur = durationSeconds < 0 ? 0 : durationSeconds;
@@ -321,13 +369,37 @@ class WatchHistoryState extends ChangeNotifier {
     final Set<int> watchedSet = Set<int>.from(
       existing?.watchedEpisodes ?? const <int>[],
     );
-    if (safeDur > 0 && (safePos / safeDur) >= completionThreshold) {
+    final bool isCompletedNow = safeDur >= 420
+        ? (safeDur - safePos) <= 300
+        : (safeDur > 0 && (safePos / safeDur) >= completionThreshold);
+
+    final AnimeModel? resolvedAnime = anime ?? existing?.anime;
+    final int totalEps = resolvedAnime?.computedEpisodes ?? 0;
+    final bool isMovie = resolvedAnime != null &&
+        (resolvedAnime.format?.toUpperCase() == 'MOVIE' || totalEps == 1);
+
+    int nextEp = safeEp;
+    int nextPos = safePos;
+    String nextWatchStatus = existing?.watchStatus ?? 'watching';
+
+    if (isCompletedNow) {
       watchedSet.add(safeEp);
+      nextPos = 0; // Бітірілген серия/фильмнің ескі минуты сақталмайды
+      if (isMovie || (totalEps > 0 && safeEp >= totalEps)) {
+        nextWatchStatus = 'completed';
+        nextEp = safeEp;
+      } else {
+        nextEp = safeEp + 1;
+        if (nextWatchStatus != 'completed') {
+          nextWatchStatus = 'watching';
+        }
+      }
     }
     final List<int> sortedWatched = watchedSet.toList()..sort();
 
-    final String resolvedPoster =
-        posterUrl.trim().isNotEmpty ? posterUrl.trim() : (existing?.posterUrl ?? '');
+    final String resolvedPoster = posterUrl.trim().isNotEmpty
+        ? posterUrl.trim()
+        : (existing?.posterUrl ?? '');
     final String resolvedTitle =
         title.trim().isNotEmpty ? title.trim() : (existing?.title ?? '');
 
@@ -335,14 +407,15 @@ class WatchHistoryState extends ChangeNotifier {
       animeId: cleanId,
       title: resolvedTitle,
       posterUrl: resolvedPoster,
-      anime: anime ?? existing?.anime,
-      episodeNumber: safeEp,
-      positionSeconds: safePos,
+      anime: resolvedAnime,
+      episodeNumber: nextEp,
+      positionSeconds: nextPos,
       durationSeconds: safeDur,
       selectedVoiceover: selectedVoiceover ?? existing?.selectedVoiceover,
       selectedLanguage: selectedLanguage ?? existing?.selectedLanguage,
       updatedAt: updatedAt ?? DateTime.now(),
       watchedEpisodes: List<int>.unmodifiable(sortedWatched),
+      watchStatus: nextWatchStatus,
     );
 
     if (existingIndex >= 0) {
@@ -353,7 +426,95 @@ class WatchHistoryState extends ChangeNotifier {
 
     notifyListeners();
     await _persist();
-    unawaited(ApiService.upsertHistory(nextItem));
+    unawaited(
+      ApiService.upsertHistory(
+        nextItem.copyWith(
+          episodeNumber: safeEp,
+          positionSeconds: safePos,
+        ),
+        totalEpisodes: totalEps,
+        isMovie: isMovie,
+      ),
+    );
+  }
+
+  /// Пайдаланушының өзі серияға қолмен «қаралды (✓)» белгісін қоюы немесе алып тастауы.
+  Future<bool> toggleEpisodeWatched({
+    required String animeId,
+    required int episodeNumber,
+    required String title,
+    String posterUrl = '',
+    AnimeModel? anime,
+  }) async {
+    final String cleanId = animeId.trim();
+    if (!ApiService.isValidAnilistId(cleanId)) return false;
+    final int safeEp = episodeNumber < 1 ? 1 : episodeNumber;
+    _mutationGen++;
+
+    final int existingIndex = _items.indexWhere((i) => i.animeId == cleanId);
+    final WatchProgressItem? existing =
+        existingIndex >= 0 ? _items[existingIndex] : null;
+    final Set<int> watchedSet = Set<int>.from(
+      existing?.watchedEpisodes ?? const <int>[],
+    );
+    final bool isNowWatched;
+    if (watchedSet.contains(safeEp)) {
+      watchedSet.remove(safeEp);
+      isNowWatched = false;
+    } else {
+      watchedSet.add(safeEp);
+      isNowWatched = true;
+    }
+    final List<int> sortedWatched = watchedSet.toList()..sort();
+    final AnimeModel? resolvedAnime = anime ?? existing?.anime;
+    final int totalEps = resolvedAnime?.computedEpisodes ?? 0;
+    final bool isMovie = resolvedAnime != null &&
+        (resolvedAnime.format?.toUpperCase() == 'MOVIE' || totalEps == 1);
+    final String nextStatus =
+        (isMovie || (totalEps > 0 && sortedWatched.length >= totalEps)) &&
+                isNowWatched
+            ? 'completed'
+            : (existing?.watchStatus ?? 'watching');
+    final int nextPos =
+        isNowWatched && (existing?.episodeNumber ?? safeEp) == safeEp
+            ? 0
+            : (existing?.positionSeconds ?? 0);
+
+    final WatchProgressItem nextItem = WatchProgressItem(
+      animeId: cleanId,
+      title: title.trim().isNotEmpty ? title.trim() : (existing?.title ?? ''),
+      posterUrl: posterUrl.trim().isNotEmpty
+          ? posterUrl.trim()
+          : (existing?.posterUrl ?? ''),
+      anime: resolvedAnime,
+      episodeNumber: existing?.episodeNumber ?? safeEp,
+      positionSeconds: nextPos,
+      durationSeconds: existing?.durationSeconds ?? 0,
+      selectedVoiceover: existing?.selectedVoiceover,
+      selectedLanguage: existing?.selectedLanguage,
+      updatedAt: DateTime.now(),
+      watchedEpisodes: List<int>.unmodifiable(sortedWatched),
+      watchStatus: nextStatus,
+    );
+
+    if (existingIndex >= 0) {
+      _items[existingIndex] = nextItem;
+    } else {
+      _items.insert(0, nextItem);
+    }
+    notifyListeners();
+    await _persist();
+    unawaited(
+      ApiService.toggleEpisodeWatched(
+        animeId: cleanId,
+        episodeNumber: safeEp,
+        title: nextItem.title,
+        posterUrl: nextItem.posterUrl,
+        totalEpisodes: totalEps,
+        isMovie: isMovie,
+      ),
+    );
+    return isNowWatched;
   }
 
   /// Таңдалған озвучка мен тілді жаңарту.
@@ -364,6 +525,7 @@ class WatchHistoryState extends ChangeNotifier {
   }) async {
     final String cleanId = animeId.trim();
     if (!ApiService.isValidAnilistId(cleanId)) return;
+    _mutationGen++;
     final int idx = _items.indexWhere((i) => i.animeId == cleanId);
     if (idx < 0) return;
 
@@ -381,6 +543,7 @@ class WatchHistoryState extends ChangeNotifier {
   Future<void> removeFromHistory(String animeId) async {
     final String cleanId = animeId.trim();
     if (!ApiService.isValidAnilistId(cleanId)) return;
+    _mutationGen++;
     final int beforeLen = _items.length;
     _items.removeWhere((item) => item.animeId == cleanId);
     if (_items.length != beforeLen) {
@@ -394,11 +557,14 @@ class WatchHistoryState extends ChangeNotifier {
   Future<void> clearHistory({bool syncRemote = true}) async {
     _items.clear();
     notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_storageKey);
-    } catch (e) {
-      debugPrint('[WatchHistoryState] Failed to clear history: $e');
+    final String? key = _storageKey;
+    if (key != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(key);
+      } catch (e) {
+        debugPrint('[WatchHistoryState] Failed to clear history: $e');
+      }
     }
     if (syncRemote) {
       unawaited(ApiService.clearHistory());
@@ -406,12 +572,14 @@ class WatchHistoryState extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    final String? key = _storageKey;
+    if (key == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final String encoded = jsonEncode(
         _items.map((e) => e.toJson()).toList(),
       );
-      await prefs.setString(_storageKey, encoded);
+      await prefs.setString(key, encoded);
     } catch (e) {
       debugPrint('[WatchHistoryState] Failed to save history: $e');
     }

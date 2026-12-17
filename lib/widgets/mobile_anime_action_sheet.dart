@@ -35,19 +35,6 @@ Future<void> showMobileAnimeActionSheet(
       return;
     }
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            message,
-            style: GoogleFonts.lato(color: primaryText),
-          ),
-          backgroundColor: colors.card,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1600),
-        ),
-      );
   }
 
   final String thumbUrl = ApiService.webSafeImageUrl(

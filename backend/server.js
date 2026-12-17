@@ -16,14 +16,43 @@ const cors = require('cors');
 const {
   initDatabase,
   checkDbHealth,
-  recordAnalyticsEvent,
+  getHealthCountsSql,
+  listUsersSql,
   findUserByIdentifierSql,
   insertUserDirect,
+  updateUserLastLoginSql,
   updateUserProfileDirect,
+  setUserBanStatusSql,
+  resolveAuthenticatedUserSql,
+  getUserSavedLibrarySql,
+  upsertUserBookmarkSql,
+  toggleUserBookmarkSql,
+  deleteUserBookmarkSql,
+  clearUserBookmarksSql,
+  getUserHistoryLibrarySql,
+  upsertUserHistorySql,
+  toggleEpisodeWatchedSql,
+  deleteUserHistorySql,
+  clearUserHistorySql,
+  listNotificationsSql,
+  createNotificationSql,
+  deleteNotificationSql,
+  createVideoReportSql,
+  listVideoReportsSql,
+  updateVideoReportStatusSql,
+  deleteVideoReportSql,
+  setUserWatchStatusSql,
+  PLAN_AI_LIMITS,
+  isVerifiedAdminUser,
+  computeAiQuotaFromUser,
+  activateUserSubscriptionSql,
+  listSubscriptionTransactionsSql,
+  getAdminSubscriptionsSummarySql,
+  consumeAiQuotaSql,
+  getAdminStatsSql,
   getDb,
   mutateDb,
   sanitizeUser,
-  findUserByIdentifier,
 } = require('./src/db');
 const {
   isValidAnilistId,
@@ -38,12 +67,16 @@ const { fetchAllAnimeEpisodeStream } = require('./src/allanime');
 const { resolveAniLibriaStream } = require('./src/sources/anilibria');
 const { resolveAnimeVostStream } = require('./src/sources/animevost');
 const { resolveAllAnimeSubAndDub } = require('./src/sources/allanime');
+const { resolveSovetRomanticaStreams } = require('./src/sources/sovetromantica');
+const { resolveAnifyMiruroStreams } = require('./src/sources/anify_miruro');
+const { withTimeout, POSITIVE_TTL_MS } = require('./src/sources/helpers');
 const { fetchKodikStudios } = require('./src/kodik');
 const { fetchAniListMediaById } = require('./src/anilist_meta_service');
 const {
   resolveAniZoneBySlug,
   resolveExternalAnimeStream,
   handleGeneralProxy,
+  handleImageProxy,
   handleHlsProxy,
   handleSubtitleProxy,
 } = require('./src/external_stream');
@@ -61,6 +94,13 @@ const {
   getAnimeCatalogDetail,
   resolveArtworkByAnyId,
 } = require('./src/catalog_service');
+const { translateDisplayBatch } = require('./src/translator');
+const { preFilterPrompt, generateAiRecommendation } = require('./src/ai_assistant');
+const {
+  signJwt,
+  createRateLimiter,
+  createAuthMiddlewares,
+} = require('./src/auth_jwt');
 const {
   VALID_DAYS,
   getDaySchedule,
@@ -76,6 +116,24 @@ const {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+const { requireAuth, requireAdmin } = createAuthMiddlewares({
+  findUserByIdentifierSql,
+});
+
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  keyPrefix: 'auth',
+  message: 'Тым көп кіру/тіркелу әрекеті. 15 минуттан кейін қайталаңыз.',
+});
+
+const sensitiveRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 90,
+  keyPrefix: 'sensitive',
+  message: 'Сұраныс шегінен астыңыз. 1 минуттан кейін қайталаңыз.',
+});
 
 // Global CORS middleware for Chrome / Flutter Web (including OPTIONS preflight)
 app.use((req, res, next) => {
@@ -147,9 +205,9 @@ app.use((req, res, next) => {
 app.options('/api/proxy', handleGeneralProxy);
 app.head('/api/proxy', handleGeneralProxy);
 app.get('/api/proxy', handleGeneralProxy);
-app.options('/api/image-proxy', handleGeneralProxy);
-app.head('/api/image-proxy', handleGeneralProxy);
-app.get('/api/image-proxy', handleGeneralProxy);
+app.options('/api/image-proxy', handleImageProxy);
+app.head('/api/image-proxy', handleImageProxy);
+app.get('/api/image-proxy', handleImageProxy);
 app.options('/api/proxy/hls', handleHlsProxy);
 app.head('/api/proxy/hls', handleHlsProxy);
 app.get('/api/proxy/hls', handleHlsProxy);
@@ -200,22 +258,16 @@ app.get('/admin', (req, res) => {
 });
 
 app.get('/api/health', async (req, res) => {
-  const health = await checkDbHealth();
-  const db = await getDb();
+  const [health, counts] = await Promise.all([checkDbHealth(), getHealthCountsSql()]);
   res.json({
     success: true,
     status: 'ok',
     database: health.database,
     dbHost: health.dbHost,
     dbConnected: health.dbConnected,
+    tables: ['users', 'user_library', 'notifications', 'video_reports'],
     timestamp: new Date().toISOString(),
-    counts: {
-      users: db.users.length,
-      animes: db.animes.length,
-      bookmarks: db.bookmarks.length,
-      history: db.history.length,
-      notifications: db.notifications.length,
-    },
+    counts,
   });
 });
 
@@ -322,8 +374,14 @@ async function handleEmailRegister(req, res) {
     }
 
     const safeUser = sanitizeUser(inserted.user);
+    const token = signJwt({
+      sub: safeUser.id,
+      email: safeUser.email,
+      role: safeUser.role || 'user',
+    });
     return res.status(201).json({
       success: true,
+      token,
       user: safeUser,
       data: safeUser,
     });
@@ -347,22 +405,21 @@ async function handleEmailRegister(req, res) {
 }
 
 // Existing authenticated user profile metadata sync (avatar, language, favoriteGenres)
-// Never creates a new account!
+// Strictly uses JWT req.authUser — never trusts spoofed email headers or allows editing another user!
 async function handleProfileUpdate(req, res) {
   try {
     const body = req.body || {};
-    const identity = extractCallerIdentity(req);
-    const targetId = String(req.params?.id || body.id || identity.id || '').trim();
-    const email = String(body.email || identity.email || '').trim().toLowerCase();
-
-    if (!targetId && !email) {
-      return res.status(400).json({
+    const authUser = req.authUser;
+    if (!authUser) {
+      return res.status(401).json({
         success: false,
-        code: 'IDENTIFIER_REQUIRED',
-        message: 'Қолданушы ID немесе Email өрісі міндетті',
-        error: 'Қолданушы ID немесе Email өрісі міндетті',
+        code: 'AUTH_REQUIRED',
+        message: 'Авторизация токені қажет',
+        error: 'Authorization Bearer token is required',
       });
     }
+    const targetId = String(authUser.id || '').trim();
+    const email = String(authUser.email || '').trim().toLowerCase();
 
     const rawName = String(body.name || body.username || '').trim();
     const hasAvatar = typeof body.avatarUrl === 'string' || typeof body.photoUrl === 'string';
@@ -425,18 +482,18 @@ async function handleProfileUpdate(req, res) {
   }
 }
 
-// POST /api/auth/register — strict new user registration ONLY
-app.post('/api/auth/register', handleEmailRegister);
-// PUT/PATCH /api/users/:id/profile & /api/users/profile & legacy POST /api/users/register — existing profile updates ONLY
-app.put('/api/users/:id/profile', handleProfileUpdate);
-app.patch('/api/users/:id/profile', handleProfileUpdate);
-app.patch('/api/users/profile', handleProfileUpdate);
-app.put('/api/users/profile', handleProfileUpdate);
-app.post('/api/users/profile', handleProfileUpdate);
-app.post('/api/users/register', handleProfileUpdate);
+// POST /api/auth/register — strict new user registration ONLY (rate-limited)
+app.post('/api/auth/register', authRateLimiter, handleEmailRegister);
+// PUT/PATCH /api/users/:id/profile & /api/users/profile — JWT-protected profile updates ONLY
+app.put('/api/users/:id/profile', sensitiveRateLimiter, requireAuth, handleProfileUpdate);
+app.patch('/api/users/:id/profile', sensitiveRateLimiter, requireAuth, handleProfileUpdate);
+app.patch('/api/users/profile', sensitiveRateLimiter, requireAuth, handleProfileUpdate);
+app.put('/api/users/profile', sensitiveRateLimiter, requireAuth, handleProfileUpdate);
+app.post('/api/users/profile', sensitiveRateLimiter, requireAuth, handleProfileUpdate);
+app.post('/api/users/register', sensitiveRateLimiter, requireAuth, handleProfileUpdate);
 
-// POST /api/auth/login — strict existing account login ONLY (never auto-creates accounts)
-app.post('/api/auth/login', async (req, res) => {
+// POST /api/auth/login — strict existing account login ONLY (rate-limited, returns signed JWT)
+app.post('/api/auth/login', authRateLimiter, async (req, res) => {
   const body = req.body || {};
   const email = String(body.email || '').trim().toLowerCase();
   const password = String(body.password || '');
@@ -484,21 +541,19 @@ app.post('/api/auth/login', async (req, res) => {
     });
   }
 
-  const nowIso = new Date().toISOString();
-  const updated = await mutateDb((db) => {
-    const idx = db.users.findIndex((u) => u.id === existing.id);
-    if (idx < 0) return existing;
-    db.users[idx] = {
-      ...db.users[idx],
-      lastLoginAt: nowIso,
-    };
-    return db.users[idx];
+  const updated = (await updateUserLastLoginSql(existing.id)) || existing;
+  const safeUser = sanitizeUser(updated);
+  const token = signJwt({
+    sub: safeUser.id,
+    email: safeUser.email,
+    role: safeUser.role || 'user',
   });
 
   return res.json({
     success: true,
-    user: sanitizeUser(updated),
-    data: sanitizeUser(updated),
+    token,
+    user: safeUser,
+    data: safeUser,
   });
 });
 
@@ -511,31 +566,9 @@ app.post('/api/auth/google', (req, res) => {
   });
 });
 
-// GET /api/auth/status — checks whether active user is banned or valid
-app.get('/api/auth/status', async (req, res) => {
-  const identity = extractCallerIdentity(req);
-  const user = await findUserByIdentifierSql(identity);
-  if (!user) {
-    return res.json({
-      success: true,
-      registered: false,
-      isBanned: false,
-      is_banned: false,
-      user: null,
-    });
-  }
-  const safeUser = sanitizeUser(user);
-  if (safeUser.isBanned === true) {
-    return res.status(403).json({
-      success: false,
-      code: 'USER_BANNED',
-      registered: true,
-      isBanned: true,
-      is_banned: true,
-      error: 'Сіздің аккаунтыңыз бұғатталған',
-      user: safeUser,
-    });
-  }
+// GET /api/auth/status — strictly verifies Bearer JWT and returns current user status
+app.get('/api/auth/status', requireAuth, async (req, res) => {
+  const safeUser = sanitizeUser(req.authUser);
   return res.json({
     success: true,
     registered: true,
@@ -545,16 +578,20 @@ app.get('/api/auth/status', async (req, res) => {
   });
 });
 
-// GET /api/users
-app.get('/api/users', async (req, res) => {
-  const db = await getDb();
-  const users = db.users.map(sanitizeUser);
-  res.json({
-    success: true,
-    count: users.length,
-    users,
-    data: users,
-  });
+// GET /api/users — ADMIN ONLY
+app.get('/api/users', sensitiveRateLimiter, requireAdmin, async (req, res) => {
+  try {
+    const rows = await listUsersSql();
+    const users = rows.map(sanitizeUser);
+    return res.json({
+      success: true,
+      count: users.length,
+      users,
+      data: users,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -980,13 +1017,42 @@ app.get('/api/animes/:id', async (req, res) => {
   });
 });
 
+// POST /api/translate/display — On-demand UI display-only batch translation (max 25 items, RAM cache only)
+app.post('/api/translate/display', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const targetLang = String(body.targetLang || 'kk').trim().toLowerCase();
+    const items = Array.isArray(body.items) ? body.items.slice(0, 25) : [];
+    if (!['kk', 'ru'].includes(targetLang)) {
+      return res.status(400).json({
+        success: false,
+        error: 'targetLang must be "kk" or "ru"',
+      });
+    }
+    const translations = await translateDisplayBatch({ targetLang, items });
+    return res.json({
+      success: true,
+      targetLang,
+      count: Object.keys(translations).length,
+      translations,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: 'Аударма қызметінің қатесі',
+      details: err.message,
+    });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 1.5 100% TMDB + FANART.TV CATALOG ENDPOINTS (ZERO LEGACY APIS!)
 // ---------------------------------------------------------------------------
 app.get('/api/catalog/home', async (req, res) => {
   const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
+  const lang = String(req.query.lang || 'kk').trim().toLowerCase();
   try {
-    const payload = await getHomeCatalog({ forceRefresh });
+    const payload = await getHomeCatalog({ forceRefresh, lang });
     return res.json({
       success: true,
       ...payload,
@@ -1072,6 +1138,7 @@ app.get('/api/catalog/anime/:id', async (req, res) => {
       : req.query.mediaType === 'tv'
         ? 'tv'
         : null;
+  const lang = String(req.query.lang || 'kk').trim().toLowerCase();
   if (!isValidAnilistId(id)) {
     return res.status(400).json({
       success: false,
@@ -1086,6 +1153,7 @@ app.get('/api/catalog/anime/:id', async (req, res) => {
       id,
       seasonNumber: season,
       mediaType,
+      lang,
     });
     if (!detail) {
       return res.status(404).json({
@@ -1294,13 +1362,15 @@ app.get('/api/stream/external', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// UNIFIED DYNAMIC STREAMS ENDPOINT (20-minute RAM cache for non-empty tracks)
-// GET /api/animes/:anilistId/streams?episode=1&romaji=...&english=...&malId=...&includeKodik=false
+// UNIFIED DYNAMIC STREAMS ENDPOINT (30-min RAM cache, max 300 entries, ZERO DB writes)
+// GET /api/animes/:anilistId/streams?episode=1&fast=1|0&extra=1|0&includeKodik=false
 // ---------------------------------------------------------------------------
-const STREAMS_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
-const STREAMS_CACHE_MAX_ENTRIES = 400;
-const episodeStreamsCache = new Map(); // `${anilistId}:${episode}` -> { tracks, expiresAt }
-const episodeKodikCache = new Map(); // `${anilistId}:${episode}` -> { kodikStudios, expiresAt }
+const STREAMS_CACHE_TTL_MS = POSITIVE_TTL_MS; // 30 minutes
+const STREAMS_CACHE_MAX_ENTRIES = 300;
+const SOURCE_RACE_TIMEOUT_MS = 3800;
+const episodeStreamsCache = new Map(); // `${anilistId}:${episode}` -> { value: tracks, expiresAt }
+const episodeFastStreamsCache = new Map(); // `${anilistId}:${episode}` -> { value: fastTracks, expiresAt }
+const episodeKodikCache = new Map(); // `${anilistId}:${episode}` -> { value: kodikStudios, expiresAt }
 
 function getMapCache(cache, key) {
   const entry = cache.get(key);
@@ -1312,15 +1382,33 @@ function getMapCache(cache, key) {
   return entry.value;
 }
 
-function setMapCache(cache, key, value) {
-  if (cache.size >= STREAMS_CACHE_MAX_ENTRIES) {
-    const firstKey = cache.keys().next().value;
-    if (firstKey) cache.delete(firstKey);
-  }
+function setMapCache(cache, key, value, ttlMs = STREAMS_CACHE_TTL_MS) {
+  if (cache.has(key)) cache.delete(key);
   cache.set(key, {
     value,
-    expiresAt: Date.now() + STREAMS_CACHE_TTL_MS,
+    expiresAt: Date.now() + ttlMs,
   });
+  while (cache.size > STREAMS_CACHE_MAX_ENTRIES) {
+    const firstKey = cache.keys().next().value;
+    if (!firstKey) break;
+    cache.delete(firstKey);
+  }
+}
+
+function mergePlayableTracks(...trackLists) {
+  const merged = [];
+  const seenIds = new Set();
+  for (const list of trackLists) {
+    if (!Array.isArray(list)) continue;
+    for (const track of list) {
+      if (!track || typeof track.url !== 'string' || !track.url.trim()) continue;
+      const id = String(track.id || '').trim();
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      merged.push(track);
+    }
+  }
+  return merged;
 }
 
 function getProxyBaseUrlFromReq(req) {
@@ -1330,6 +1418,7 @@ function getProxyBaseUrlFromReq(req) {
 }
 
 app.get('/api/animes/:anilistId/streams', async (req, res) => {
+  const t0 = Date.now();
   const rawAnilistId = String(req.params.anilistId || '').trim();
   const episode = Math.max(1, Number(req.query.episode || 1) || 1);
   if (!isValidAnilistId(rawAnilistId)) {
@@ -1344,24 +1433,47 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
   }
 
   const anilistIdNum = Number(rawAnilistId);
+  const fastMode = req.query.fast === '1' || String(req.query.fast || '').toLowerCase() === 'true';
+  const extraMode = req.query.extra === '1' || String(req.query.extra || '').toLowerCase() === 'true';
   const includeKodik = String(req.query.includeKodik || 'false').toLowerCase() === 'true';
   const forceRefresh = String(req.query.refresh || 'false').toLowerCase() === 'true';
   const proxyBaseUrl = getProxyBaseUrlFromReq(req);
   const cacheKey = `${anilistIdNum}:${episode}`;
 
   try {
-    // Fast-path: return immediately from 20-minute RAM cache without extra AniList lookup
-    const fastCachedTracks = !forceRefresh ? getMapCache(episodeStreamsCache, cacheKey) : null;
+    // 1. Instant RAM cache hit (full cache satisfies fast, extra, and full modes!)
+    const fullCachedTracks = !forceRefresh ? getMapCache(episodeStreamsCache, cacheKey) : null;
     const fastCachedKodik =
       includeKodik && !forceRefresh ? getMapCache(episodeKodikCache, cacheKey) : null;
-    if (fastCachedTracks && (!includeKodik || fastCachedKodik)) {
+    if (fullCachedTracks && (!includeKodik || fastCachedKodik)) {
       return res.json({
         success: true,
         anilistId: anilistIdNum,
         episode,
-        tracks: fastCachedTracks,
+        mode: fastMode ? 'fast' : (extraMode ? 'extra' : 'full'),
+        cached: true,
+        hasMoreSources: false,
+        elapsedMs: Date.now() - t0,
+        tracks: fullCachedTracks,
         kodikStudios: includeKodik ? fastCachedKodik : [],
       });
+    }
+
+    if (fastMode && !forceRefresh && !includeKodik) {
+      const fastCachedTracks = getMapCache(episodeFastStreamsCache, cacheKey);
+      if (fastCachedTracks) {
+        return res.json({
+          success: true,
+          anilistId: anilistIdNum,
+          episode,
+          mode: 'fast',
+          cached: true,
+          hasMoreSources: true,
+          elapsedMs: Date.now() - t0,
+          tracks: fastCachedTracks,
+          kodikStudios: [],
+        });
+      }
     }
 
     let romaji = String(req.query.romaji || req.query.romajiTitle || '').trim();
@@ -1374,7 +1486,7 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
     let totalEpisodes = Number(req.query.totalEpisodes || 0) || null;
     let synonyms = [];
 
-    // Enrich missing metadata from local DB + AniList (imageless, cached)
+    // Enrich metadata from RAM catalog cache (0ms)
     const db = await getDb();
     const localAnime = Array.isArray(db?.animes)
       ? db.animes.find((a) => String(a.id) === rawAnilistId) || null
@@ -1398,8 +1510,14 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
       }
     }
 
-    if (!romaji || !english || !malId || !year) {
-      const alMedia = await fetchAniListMediaById(anilistIdNum).catch(() => null);
+    // Only fetch AniList metadata if critical titles/malId are missing (tight timeout in fastMode)
+    const hasBaseTitle = Boolean(romaji || english || title);
+    if (!hasBaseTitle || (!fastMode && (!romaji || !english || !malId || !year))) {
+      const alMedia = await withTimeout(
+        fetchAniListMediaById(anilistIdNum),
+        fastMode ? 1500 : 2800,
+        null,
+      );
       if (alMedia) {
         if (!romaji) romaji = String(alMedia.title?.romaji || '').trim();
         if (!english) english = String(alMedia.title?.english || '').trim();
@@ -1415,10 +1533,7 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
       }
     }
 
-    // 1. Resolve 4 native tracks (or read from 20-min cache)
-    let tracks = !forceRefresh ? getMapCache(episodeStreamsCache, cacheKey) : null;
-
-    // 2. Optionally resolve Kodik studios in parallel with tracks
+    // Optional Kodik studios in parallel
     let kodikStudios = [];
     let kodikPromise = null;
     if (includeKodik) {
@@ -1426,75 +1541,95 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
       if (cachedKodik) {
         kodikStudios = cachedKodik;
       } else {
-        kodikPromise = fetchKodikStudios({
-          malId,
-          episode,
-          russian,
-          english,
-          romaji,
-          title,
-          synonyms,
-        });
+        kodikPromise = withTimeout(
+          fetchKodikStudios({
+            malId,
+            episode,
+            russian,
+            english,
+            romaji,
+            title,
+            synonyms,
+          }),
+          SOURCE_RACE_TIMEOUT_MS,
+          [],
+        );
       }
     }
 
-    if (!tracks) {
-      const savedLibria = !forceRefresh
-        ? getSavedAniLibriaMapping(anilistIdNum)
-        : null;
-      const [libriaRes, vostRes, allAnimeRes] = await Promise.allSettled([
-        resolveAniLibriaStream({
-          anilistId: anilistIdNum,
-          malId,
-          episode,
-          romaji,
-          english,
-          russian,
-          title,
-          synonyms,
-          year,
-          format,
-          totalEpisodes,
-          mappedReleaseId: savedLibria?.releaseId || null,
-          mappedReleaseIds: savedLibria?.releaseIds || null,
-          mappedAlias: savedLibria?.alias || null,
-          proxyBaseUrl,
-        }),
-        resolveAnimeVostStream({
-          anilistId: anilistIdNum,
-          malId,
-          episode,
-          romaji,
-          english,
-          russian,
-          title,
-          synonyms,
-          year,
-          format,
-          proxyBaseUrl,
-        }),
-        resolveAllAnimeSubAndDub({
-          anilistId: anilistIdNum,
-          malId,
-          episode,
-          romaji,
-          english,
-          title,
-          year,
-          format,
-          proxyBaseUrl,
-        }),
+    const adminOverrides = (db?.episodeDubs || [])
+      .filter(
+        (d) =>
+          String(d.animeId) === rawAnilistId &&
+          (Number(d.episodeNumber) === episode || Number(d.episodeNumber) === 0) &&
+          typeof d.videoUrl === 'string' &&
+          d.videoUrl.trim().length > 0,
+      )
+      .map((entry) => {
+        const entryId = String(entry.dubId || 'custom').trim();
+        const cleanUrl = String(entry.videoUrl).trim();
+        return {
+          id: entryId,
+          label: String(entry.dubName || entryId).trim(),
+          lang: String(entry.language || 'ru').trim(),
+          type: /\.m3u8(\?|$)/i.test(cleanUrl) ? 'hls' : 'mp4',
+          url: cleanUrl,
+          qualities: [{ label: 'Auto', url: cleanUrl }],
+          subtitles: [],
+          isCustom: true,
+        };
+      });
+
+    const savedLibria = !forceRefresh ? getSavedAniLibriaMapping(anilistIdNum) : null;
+    const sourcesStatus = {};
+    let tracks = [];
+
+    const runFastSources = async () => {
+      const [libriaRes, vostRes] = await Promise.allSettled([
+        withTimeout(
+          resolveAniLibriaStream({
+            anilistId: anilistIdNum,
+            malId,
+            episode,
+            romaji,
+            english,
+            russian,
+            title,
+            synonyms,
+            year,
+            format,
+            totalEpisodes,
+            mappedReleaseId: savedLibria?.releaseId || null,
+            mappedReleaseIds: savedLibria?.releaseIds || null,
+            mappedAlias: savedLibria?.alias || null,
+            proxyBaseUrl,
+          }),
+          SOURCE_RACE_TIMEOUT_MS,
+          null,
+        ),
+        withTimeout(
+          resolveAnimeVostStream({
+            anilistId: anilistIdNum,
+            malId,
+            episode,
+            romaji,
+            english,
+            russian,
+            title,
+            synonyms,
+            year,
+            format,
+            proxyBaseUrl,
+          }),
+          SOURCE_RACE_TIMEOUT_MS,
+          null,
+        ),
       ]);
 
-      const resolvedTracks = [];
-      const pushIfPlayable = (track) => {
-        if (track && typeof track.url === 'string' && track.url.trim().length > 0) {
-          resolvedTracks.push(track);
-        }
-      };
-
-      if (libriaRes.status === 'fulfilled' && libriaRes.value) {
-        pushIfPlayable(libriaRes.value);
+      const found = [];
+      if (libriaRes.status === 'fulfilled' && libriaRes.value?.url) {
+        found.push(libriaRes.value);
+        sourcesStatus.anilibria = 'ok';
         if (
           Array.isArray(libriaRes.value.releaseIds) &&
           libriaRes.value.releaseIds.length > 0
@@ -1502,52 +1637,128 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
           persistAniLibriaReleaseIds(anilistIdNum, {
             releaseIds: libriaRes.value.releaseIds,
             alias: libriaRes.value.alias || null,
-            meta: {
-              malId,
-              english,
-              romaji,
-              russian,
-              year,
-              format,
-            },
+            meta: { malId, english, romaji, russian, year, format },
           });
         }
+      } else {
+        sourcesStatus.anilibria = 'miss';
       }
-      if (vostRes.status === 'fulfilled') pushIfPlayable(vostRes.value);
+
+      if (vostRes.status === 'fulfilled' && vostRes.value?.url) {
+        found.push(vostRes.value);
+        sourcesStatus.animevost = 'ok';
+      } else {
+        sourcesStatus.animevost = 'miss';
+      }
+      return found;
+    };
+
+    const runExtraSources = async () => {
+      const [sovetRes, allAnimeRes, anifyRes] = await Promise.allSettled([
+        withTimeout(
+          resolveSovetRomanticaStreams({
+            anilistId: anilistIdNum,
+            malId,
+            episode,
+            romaji,
+            english,
+            russian,
+            title,
+            synonyms,
+            year,
+            proxyBaseUrl,
+          }),
+          SOURCE_RACE_TIMEOUT_MS,
+          { dub: null, sub: null, skipped: true },
+        ),
+        withTimeout(
+          resolveAllAnimeSubAndDub({
+            anilistId: anilistIdNum,
+            malId,
+            episode,
+            romaji,
+            english,
+            title,
+            year,
+            format,
+            proxyBaseUrl,
+          }),
+          SOURCE_RACE_TIMEOUT_MS,
+          null,
+        ),
+        withTimeout(
+          resolveAnifyMiruroStreams({
+            anilistId: anilistIdNum,
+            episode,
+            proxyBaseUrl,
+          }),
+          SOURCE_RACE_TIMEOUT_MS,
+          { sub: null, dub: null, skipped: true },
+        ),
+      ]);
+
+      const found = [];
+      if (sovetRes.status === 'fulfilled' && sovetRes.value) {
+        if (sovetRes.value.dub?.url) found.push(sovetRes.value.dub);
+        if (sovetRes.value.sub?.url) found.push(sovetRes.value.sub);
+        sourcesStatus.sovetromantica =
+          sovetRes.value.dub?.url || sovetRes.value.sub?.url
+            ? 'ok'
+            : sovetRes.value.skipped
+              ? 'skipped'
+              : 'miss';
+      } else {
+        sourcesStatus.sovetromantica = 'miss';
+      }
+
       if (allAnimeRes.status === 'fulfilled' && allAnimeRes.value) {
-        pushIfPlayable(allAnimeRes.value.sub);
-        pushIfPlayable(allAnimeRes.value.dub);
+        if (allAnimeRes.value.sub?.url) found.push(allAnimeRes.value.sub);
+        if (allAnimeRes.value.dub?.url) found.push(allAnimeRes.value.dub);
+        sourcesStatus.allanime =
+          allAnimeRes.value.sub?.url || allAnimeRes.value.dub?.url ? 'ok' : 'miss';
+      } else {
+        sourcesStatus.allanime = 'miss';
       }
 
-      // Include any admin-uploaded direct overrides for this exact anilistId + episode
-      const adminOverrides = (db?.episodeDubs || []).filter(
-        (d) =>
-          String(d.animeId) === rawAnilistId &&
-          (Number(d.episodeNumber) === episode || Number(d.episodeNumber) === 0) &&
-          typeof d.videoUrl === 'string' &&
-          d.videoUrl.trim().length > 0,
-      );
-      for (const entry of adminOverrides) {
-        const entryId = String(entry.dubId || 'custom').trim();
-        const cleanUrl = String(entry.videoUrl).trim();
-        if (!resolvedTracks.some((t) => t.id === entryId)) {
-          resolvedTracks.push({
-            id: entryId,
-            label: String(entry.dubName || entryId).trim(),
-            lang: String(entry.language || 'ru').trim(),
-            type: /\.m3u8(\?|$)/i.test(cleanUrl) ? 'hls' : 'mp4',
-            url: cleanUrl,
-            qualities: [{ label: 'Auto', url: cleanUrl }],
-            subtitles: [],
-            isCustom: true,
-          });
-        }
+      if (anifyRes.status === 'fulfilled' && anifyRes.value) {
+        if (anifyRes.value.sub?.url) found.push(anifyRes.value.sub);
+        if (anifyRes.value.dub?.url) found.push(anifyRes.value.dub);
+        sourcesStatus.anify_miruro =
+          anifyRes.value.sub?.url || anifyRes.value.dub?.url
+            ? 'ok'
+            : anifyRes.value.skipped
+              ? 'skipped'
+              : 'miss';
+      } else {
+        sourcesStatus.anify_miruro = 'skipped';
       }
+      return found;
+    };
 
-      tracks = resolvedTracks;
-
-      // Cache ONLY non-empty tracks for 20 minutes (never cache empty tracks!)
+    if (fastMode) {
+      const fastTracks = await runFastSources();
+      tracks = mergePlayableTracks(adminOverrides, fastTracks);
       if (tracks.length > 0) {
+        setMapCache(episodeFastStreamsCache, cacheKey, tracks);
+      }
+    } else if (extraMode) {
+      const existingFast = !forceRefresh
+        ? getMapCache(episodeFastStreamsCache, cacheKey) || []
+        : [];
+      const extraTracks = await runExtraSources();
+      tracks = mergePlayableTracks(adminOverrides, existingFast, extraTracks);
+      if (tracks.length > 0) {
+        setMapCache(episodeStreamsCache, cacheKey, tracks);
+      }
+    } else {
+      // Full parallel mode: ALL 5 sources simultaneously!
+      const [fastTracks, extraTracks] = await Promise.all([
+        runFastSources(),
+        runExtraSources(),
+      ]);
+      tracks = mergePlayableTracks(adminOverrides, fastTracks, extraTracks);
+      if (tracks.length > 0) {
+        setMapCache(episodeFastStreamsCache, cacheKey, mergePlayableTracks(adminOverrides, fastTracks));
         setMapCache(episodeStreamsCache, cacheKey, tracks);
       }
     }
@@ -1567,6 +1778,11 @@ app.get('/api/animes/:anilistId/streams', async (req, res) => {
       success: true,
       anilistId: anilistIdNum,
       episode,
+      mode: fastMode ? 'fast' : (extraMode ? 'extra' : 'full'),
+      cached: false,
+      hasMoreSources: fastMode,
+      elapsedMs: Date.now() - t0,
+      sourcesStatus,
       tracks,
       kodikStudios: includeKodik ? kodikStudios : [],
     });
@@ -1748,60 +1964,52 @@ app.get('/api/animes/:anilistId/skip-times/:episode', async (req, res) => {
   return res.json(payload);
 });
 
-// POST /api/report-mapping — User reports wrong video mapping -> saved to backend/data/reports.json
-const REPORTS_FILE_PATH = path.join(__dirname, 'data', 'reports.json');
-let reportWriteQueue = Promise.resolve();
-
-app.post('/api/report-mapping', async (req, res) => {
-  const body = req.body || {};
-  const anilistId = String(body.anilistId || body.animeId || '').trim();
-  const episode = Math.max(1, Number(body.episode || body.episodeNumber || 1) || 1);
-  const voiceover = String(body.voiceover || body.dubName || body.dubId || 'AniLibria').trim();
-
-  if (!isValidAnilistId(anilistId)) {
-    return res.status(400).json({
-      success: false,
-      error: 'Жарамды anilistId міндетті',
-    });
-  }
-
-  const report = {
-    anilistId,
-    episode,
-    voiceover,
-    timestamp: new Date().toISOString(),
-  };
-
+// POST /api/reports & legacy /api/report-mapping — Save video reports into PostgreSQL `video_reports`
+async function handleCreateVideoReport(req, res) {
   try {
-    await (reportWriteQueue = reportWriteQueue.then(async () => {
-      await fs.promises.mkdir(path.dirname(REPORTS_FILE_PATH), { recursive: true });
-      let list = [];
-      try {
-        if (fs.existsSync(REPORTS_FILE_PATH)) {
-          const raw = await fs.promises.readFile(REPORTS_FILE_PATH, 'utf8');
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) list = parsed;
-        }
-      } catch (_) {}
-      list.push(report);
-      const tmp = `${REPORTS_FILE_PATH}.tmp`;
-      await fs.promises.writeFile(tmp, `${JSON.stringify(list, null, 2)}\n`, 'utf8');
-      await fs.promises.rename(tmp, REPORTS_FILE_PATH);
-    }));
+    const body = req.body || {};
+    const identity = extractCallerIdentity(req);
+    const animeId = String(body.animeId || body.anilistId || '').trim();
+    const animeTitle = String(body.animeTitle || body.title || '').trim();
+    const episode = Math.max(1, Number(body.episode || body.episodeNumber || 1) || 1);
+    const voiceover = String(body.voiceover || body.dubName || body.dubId || 'AniLibria').trim();
+    const reason = String(body.reason || body.message || '').trim() || 'Видео ойнамайды';
+
+    if (!animeId) {
+      return res.status(400).json({
+        success: false,
+        error: 'animeId міндетті',
+      });
+    }
+
+    const user = await resolveAuthenticatedUserSql(identity).catch(() => null);
+    const report = await createVideoReportSql({
+      userId: user?.id || String(body.userId || identity.id || '').trim() || null,
+      userEmail: user?.email || String(body.userEmail || identity.email || '').trim().toLowerCase() || null,
+      animeId,
+      animeTitle: animeTitle || `Anime #${animeId}`,
+      episode,
+      voiceover,
+      reason,
+    });
 
     return res.status(201).json({
       success: true,
-      message: 'Хабарлама жіберілді',
+      message: 'Шағым сәтті жіберілді',
       data: report,
     });
   } catch (err) {
+    console.error('[Arigato] POST /api/reports failed:', err.message);
     return res.status(500).json({
       success: false,
-      error: 'Хабарламаны сақтау кезінде қате шықты',
+      error: 'Шағымды сақтау кезінде қате шықты',
       details: err.message,
     });
   }
-});
+}
+
+app.post('/api/reports', handleCreateVideoReport);
+app.post('/api/report-mapping', handleCreateVideoReport);
 
 async function createOrUpsertAnime(req, res) {
   const body = req.body || {};
@@ -1862,390 +2070,301 @@ async function createOrUpsertAnime(req, res) {
   });
 }
 
-app.post('/api/animes', createOrUpsertAnime);
+app.post('/api/animes', sensitiveRateLimiter, requireAdmin, createOrUpsertAnime);
 
 // ---------------------------------------------------------------------------
-// 3. BOOKMARKS (NO STALE CACHE + IMMEDIATE DB SYNC)
+// 3. BOOKMARKS (100% PER-USER SQL ISOLATION — STRICT BEARER JWT AUTH)
 // ---------------------------------------------------------------------------
-function getCallerBookmarkFilter(req) {
-  const identity = extractCallerIdentity(req);
-  return {
-    userEmail: identity.email || null,
-    userId: identity.id || null,
-  };
-}
-
-app.get('/api/bookmarks', async (req, res) => {
-  const db = await getDb();
-  const { userEmail, userId } = getCallerBookmarkFilter(req);
-
-  let items = db.bookmarks;
-  if (userEmail || userId) {
-    const userScoped = db.bookmarks.filter((b) => {
-      const bEmail = String(b.userEmail || '').toLowerCase();
-      const bUserId = String(b.userId || '');
-      if (userEmail && bEmail === userEmail) return true;
-      if (userId && bUserId === userId) return true;
-      // Include legacy unscoped bookmarks so previously saved items stay visible
-      if (!bEmail && !bUserId) return true;
-      return false;
+app.get('/api/bookmarks', requireAuth, async (req, res) => {
+  try {
+    const items = await getUserSavedLibrarySql(req.authUser);
+    return res.json({
+      success: true,
+      count: items.length,
+      data: items,
     });
-    items = userScoped;
+  } catch (err) {
+    console.error('[Arigato] GET /api/bookmarks failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Сақталғандарды жүктеу кезінде қате орын алды',
+    });
   }
-
-  res.json({
-    success: true,
-    count: items.length,
-    data: items,
-  });
 });
 
-app.post('/api/bookmarks', async (req, res) => {
-  const body = req.body || {};
-  const animeId = String(body.animeId || body.id || '').trim();
-  if (!isValidAnilistId(animeId)) {
-    return res.status(400).json({
-      success: false,
-      error: 'Valid integer "animeId" (anilistId) is required',
-    });
-  }
+app.post('/api/bookmarks', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const animeId = String(body.animeId || body.id || '').trim();
+    if (!isValidAnilistId(animeId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Valid integer "animeId" (anilistId) is required',
+      });
+    }
 
-  const identity = extractCallerIdentity(req);
-  const nowIso = new Date().toISOString();
+    const user = req.authUser;
 
-  const savedItem = await mutateDb((db) => {
-    const item = {
+    const savedItem = await upsertUserBookmarkSql(user, {
       animeId,
-      id: animeId,
       title: String(body.title || `Anime #${animeId}`).trim(),
       posterUrl: String(body.posterUrl || '').trim(),
-      status: String(body.status || 'saved').trim(),
-      userEmail: identity.email || undefined,
-      userId: identity.id || undefined,
-      savedAt: nowIso,
-      ...(body.anime && typeof body.anime === 'object' ? { anime: body.anime } : {}),
-    };
+    });
 
-    const idx = db.bookmarks.findIndex((b) => String(b.animeId || b.id) === animeId);
-    if (idx >= 0) {
-      db.bookmarks[idx] = { ...db.bookmarks[idx], ...item };
-    } else {
-      db.bookmarks.unshift(item);
-    }
-    return item;
-  });
-
-  return res.status(201).json({
-    success: true,
-    data: savedItem,
-  });
-});
-
-app.post('/api/bookmarks/toggle', async (req, res) => {
-  const body = req.body || {};
-  const animeId = String(body.animeId || body.id || '').trim();
-  if (!isValidAnilistId(animeId)) {
-    return res.status(400).json({
+    return res.status(201).json({
+      success: true,
+      data: savedItem,
+    });
+  } catch (err) {
+    console.error('[Arigato] POST /api/bookmarks failed:', err.message);
+    return res.status(500).json({
       success: false,
-      error: 'Valid integer "animeId" (anilistId) is required',
+      error: 'Сақтау кезінде қате орын алды',
     });
   }
+});
 
-  const identity = extractCallerIdentity(req);
-  const nowIso = new Date().toISOString();
-
-  const result = await mutateDb((db) => {
-    const existingIdx = db.bookmarks.findIndex(
-      (b) => String(b.animeId || b.id) === animeId,
-    );
-
-    const hasExplicitTarget = typeof body.isSaved === 'boolean';
-    const shouldBeSaved = hasExplicitTarget ? body.isSaved : existingIdx < 0;
-
-    if (!shouldBeSaved) {
-      if (existingIdx >= 0) {
-        db.bookmarks.splice(existingIdx, 1);
-      }
-      return { isSaved: false, count: db.bookmarks.length };
+app.post('/api/bookmarks/toggle', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const animeId = String(body.animeId || body.id || '').trim();
+    if (!isValidAnilistId(animeId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Valid integer "animeId" (anilistId) is required',
+      });
     }
 
-    const item = {
+    const user = req.authUser;
+
+    const result = await toggleUserBookmarkSql(
+      user,
+      {
+        animeId,
+        title: String(body.title || `Anime #${animeId}`).trim(),
+        posterUrl: String(body.posterUrl || '').trim(),
+      },
+      typeof body.isSaved === 'boolean' ? body.isSaved : undefined,
+    );
+
+    return res.json({
+      success: true,
+      isSaved: result.isSaved,
       animeId,
-      id: animeId,
-      title: String(body.title || `Anime #${animeId}`).trim(),
+      count: result.count,
+      ...(result.item ? { data: result.item } : {}),
+    });
+  } catch (err) {
+    console.error('[Arigato] POST /api/bookmarks/toggle failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Сақтау күйін өзгерту кезінде қате орын алды',
+    });
+  }
+});
+
+app.patch('/api/bookmarks/:animeId/status', requireAuth, async (req, res) => {
+  try {
+    const animeId = String(req.params.animeId || '').trim();
+    if (!isValidAnilistId(animeId)) {
+      return res.status(400).json({ success: false, error: 'Valid animeId required' });
+    }
+    const body = req.body || {};
+    const result = await setUserWatchStatusSql(req.authUser, {
+      animeId,
+      title: String(body.title || '').trim(),
       posterUrl: String(body.posterUrl || '').trim(),
-      status: String(body.status || 'saved').trim(),
-      userEmail: identity.email || undefined,
-      userId: identity.id || undefined,
-      savedAt: nowIso,
-      ...(body.anime && typeof body.anime === 'object' ? { anime: body.anime } : {}),
-    };
-
-    if (existingIdx >= 0) {
-      db.bookmarks[existingIdx] = { ...db.bookmarks[existingIdx], ...item };
-    } else {
-      db.bookmarks.unshift(item);
-    }
-
-    return { isSaved: true, count: db.bookmarks.length, item };
-  });
-
-  return res.json({
-    success: true,
-    isSaved: result.isSaved,
-    animeId,
-    count: result.count,
-    ...(result.item ? { data: result.item } : {}),
-  });
-});
-
-app.delete('/api/bookmarks/:animeId', async (req, res) => {
-  const animeId = String(req.params.animeId).trim();
-  const removed = await mutateDb((db) => {
-    const before = db.bookmarks.length;
-    db.bookmarks = db.bookmarks.filter((b) => String(b.animeId || b.id) !== animeId);
-    return db.bookmarks.length < before;
-  });
-
-  if (!removed) {
-    return res.status(404).json({
-      success: false,
-      error: 'Bookmark not found',
+      watchStatus: String(body.watchStatus || 'planned').trim().toLowerCase(),
     });
-  }
-
-  return res.json({
-    success: true,
-    message: 'Bookmark deleted',
-    animeId,
-  });
-});
-
-app.delete('/api/bookmarks', async (req, res) => {
-  await mutateDb((db) => {
-    db.bookmarks = [];
-  });
-  return res.json({
-    success: true,
-    message: 'All bookmarks cleared',
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 4. WATCH HISTORY & PLAYBACK ANALYTICS
-// ---------------------------------------------------------------------------
-app.get('/api/history', async (req, res) => {
-  const db = await getDb();
-  const sorted = db.history
-    .slice()
-    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-  res.json({
-    success: true,
-    count: sorted.length,
-    data: sorted,
-  });
-});
-
-app.put('/api/history', async (req, res) => {
-  const body = req.body || {};
-  const animeId = String(body.animeId || body.id || '').trim();
-  if (!isValidAnilistId(animeId)) {
-    return res.status(400).json({
-      success: false,
-      error: 'Valid integer "animeId" (anilistId) is required',
+    return res.json({
+      success: true,
+      ...result,
     });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
+});
 
-  const identity = extractCallerIdentity(req);
-  const nowIso = new Date().toISOString();
-  const episodeNumber = Math.max(1, Number(body.episodeNumber ?? body.episode ?? 1) || 1);
-  const positionSeconds = Math.max(0, Number(body.positionSeconds ?? 0) || 0);
-  const durationSeconds = Math.max(0, Number(body.durationSeconds ?? 0) || 0);
-  const selectedVoiceover =
-    body.selectedVoiceover !== undefined
-      ? body.selectedVoiceover
-      : body.voiceover ?? null;
-  const selectedLanguage = body.selectedLanguage ?? null;
-
-  const entry = await mutateDb((db) => {
-    const existingIdx = db.history.findIndex((h) => String(h.animeId) === animeId);
-    const existing = existingIdx >= 0 ? db.history[existingIdx] : null;
-
-    const watchedSet = new Set(
-      Array.isArray(existing?.watchedEpisodes) ? existing.watchedEpisodes : [],
-    );
-    if (Array.isArray(body.watchedEpisodes)) {
-      for (const ep of body.watchedEpisodes) {
-        const n = Number(ep);
-        if (Number.isFinite(n) && n > 0) watchedSet.add(n);
-      }
-    }
-    if (durationSeconds > 0 && positionSeconds / durationSeconds >= 0.85) {
-      watchedSet.add(episodeNumber);
+app.delete('/api/bookmarks/:animeId', requireAuth, async (req, res) => {
+  try {
+    const animeId = String(req.params.animeId).trim();
+    const removed = await deleteUserBookmarkSql(req.authUser, animeId);
+    if (!removed) {
+      return res.status(404).json({
+        success: false,
+        error: 'Bookmark not found',
+      });
     }
 
-    const item = {
+    return res.json({
+      success: true,
+      message: 'Bookmark deleted',
       animeId,
-      title: String(body.title || existing?.title || `Anime #${animeId}`).trim(),
-      posterUrl: String(body.posterUrl || existing?.posterUrl || '').trim(),
-      episode: episodeNumber,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/bookmarks', requireAuth, async (req, res) => {
+  try {
+    await clearUserBookmarksSql(req.authUser);
+    return res.json({
+      success: true,
+      message: 'All bookmarks cleared',
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. WATCH HISTORY (100% PER-USER SQL ISOLATION — STRICT BEARER JWT AUTH)
+// ---------------------------------------------------------------------------
+app.get('/api/history', requireAuth, async (req, res) => {
+  try {
+    const items = await getUserHistoryLibrarySql(req.authUser);
+    return res.json({
+      success: true,
+      count: items.length,
+      data: items,
+    });
+  } catch (err) {
+    console.error('[Arigato] GET /api/history failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Көру тарихын жүктеу кезінде қате орын алды',
+    });
+  }
+});
+
+app.put('/api/history', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const animeId = String(body.animeId || body.id || '').trim();
+    if (!isValidAnilistId(animeId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Valid integer "animeId" (anilistId) is required',
+      });
+    }
+
+    const entry = await upsertUserHistorySql(req.authUser, {
+      ...body,
+      animeId,
+    });
+
+    return res.json({
+      success: true,
+      data: entry,
+    });
+  } catch (err) {
+    console.error('[Arigato] PUT /api/history failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Көру тарихын сақтау кезінде қате орын алды',
+    });
+  }
+});
+
+app.post('/api/library/:animeId/episodes/:episode/toggle', requireAuth, async (req, res) => {
+  try {
+    const animeId = String(req.params.animeId || '').trim();
+    const episodeNumber = Math.max(1, parseInt(req.params.episode, 10) || 1);
+    if (!isValidAnilistId(animeId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Valid integer "animeId" is required',
+      });
+    }
+    const body = req.body || {};
+    const result = await toggleEpisodeWatchedSql(req.authUser, {
+      animeId,
       episodeNumber,
-      positionSeconds,
-      durationSeconds,
-      voiceover: selectedVoiceover ?? existing?.selectedVoiceover ?? null,
-      selectedVoiceover: selectedVoiceover ?? existing?.selectedVoiceover ?? null,
-      selectedLanguage: selectedLanguage ?? existing?.selectedLanguage ?? null,
-      watchedEpisodes: Array.from(watchedSet).sort((a, b) => a - b),
-      userEmail: identity.email || existing?.userEmail || undefined,
-      userId: identity.id || existing?.userId || undefined,
-      updatedAt: String(body.updatedAt || nowIso),
-      ...(body.anime && typeof body.anime === 'object'
-        ? { anime: body.anime }
-        : existing?.anime
-          ? { anime: existing.anime }
-          : {}),
-    };
-
-    if (existingIdx >= 0) {
-      db.history[existingIdx] = item;
-    } else {
-      db.history.unshift(item);
-    }
-
-    // Track analytics: increment views when new history entry or new episode starts
-    const animeRecord = db.animes.find((a) => String(a.id) === animeId);
-    const isNewWatchEvent =
-      !existing ||
-      existing.episodeNumber !== episodeNumber ||
-      positionSeconds < existing.positionSeconds;
-
-    if (animeRecord && isNewWatchEvent) {
-      animeRecord.views = Number(animeRecord.views || 0) + 1;
-    }
-
-    const vo = String(item.selectedVoiceover || '').trim();
-    if (vo && (!existing || existing.selectedVoiceover !== vo)) {
-      db.analytics.voiceoverCounts[vo] = Number(db.analytics.voiceoverCounts[vo] || 0) + 1;
-    }
-
-    const lang = String(item.selectedLanguage || '').trim().toLowerCase();
-    if (['kk', 'ru', 'en'].includes(lang) && (!existing || existing.selectedLanguage !== lang)) {
-      db.analytics.languageCounts[lang] = Number(db.analytics.languageCounts[lang] || 0) + 1;
-    }
-
-    return item;
-  });
-
-  return res.json({
-    success: true,
-    data: entry,
-  });
-});
-
-app.delete('/api/history/:animeId', async (req, res) => {
-  const animeId = String(req.params.animeId).trim();
-  const removed = await mutateDb((db) => {
-    const before = db.history.length;
-    db.history = db.history.filter((h) => String(h.animeId) !== animeId);
-    return db.history.length < before;
-  });
-  if (!removed) {
-    return res.status(404).json({ success: false, error: 'History item not found' });
+      title: String(body.title || ''),
+      posterUrl: String(body.posterUrl || ''),
+      totalEpisodes: Number(body.totalEpisodes || 0),
+      isMovie: Boolean(body.isMovie),
+    });
+    return res.json({
+      success: true,
+      isWatched: Boolean(result?.isWatched),
+      data: result?.entry || null,
+    });
+  } catch (err) {
+    console.error('[Arigato] POST /api/library/:animeId/episodes/:episode/toggle failed:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
   }
-  return res.json({ success: true, message: 'History deleted', animeId });
 });
 
-app.delete('/api/history', async (req, res) => {
-  await mutateDb((db) => {
-    db.history = [];
-  });
-  return res.json({ success: true, message: 'All watch history cleared' });
+app.delete('/api/history/:animeId', requireAuth, async (req, res) => {
+  try {
+    const animeId = String(req.params.animeId).trim();
+    const removed = await deleteUserHistorySql(req.authUser, animeId);
+    if (!removed) {
+      return res.status(404).json({ success: false, error: 'History item not found' });
+    }
+    return res.json({ success: true, message: 'History deleted', animeId });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/history', requireAuth, async (req, res) => {
+  try {
+    await clearUserHistorySql(req.authUser);
+    return res.json({ success: true, message: 'All watch history cleared' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // ---------------------------------------------------------------------------
-// 5. PUBLIC NOTIFICATIONS & WATCH ANALYTICS
+// 5. PUBLIC NOTIFICATIONS & WATCH SYNC (JWT-PROTECTED SYNC)
 // ---------------------------------------------------------------------------
-app.post('/api/analytics/watch', async (req, res) => {
-  const body = req.body || {};
-  const animeId = String(body.animeId || '').trim();
-  const dubName = String(body.dubName || body.voiceover || body.dubId || '').trim();
-  const dubId = String(body.dubId || '').trim();
-  const lang = String(body.language || '').trim().toLowerCase();
-  const episodeNumber = Math.max(1, Number(body.episodeNumber ?? 1) || 1);
-  const positionSeconds = Math.max(0, Number(body.positionSeconds ?? 0) || 0);
-  const durationSeconds = Math.max(0, Number(body.durationSeconds ?? 0) || 0);
-  const identity = extractCallerIdentity(req);
+app.post('/api/analytics/watch', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const animeId = String(body.animeId || '').trim();
+    const dubName = String(body.dubName || body.voiceover || body.dubId || '').trim();
+    const dubId = String(body.dubId || '').trim();
+    const lang = String(body.language || '').trim().toLowerCase();
+    const user = req.authUser;
 
-  const recorded = await mutateDb((db) => {
-    if (dubName) {
-      db.analytics.voiceoverCounts[dubName] =
-        Number(db.analytics.voiceoverCounts[dubName] || 0) + 1;
+    // Бөлек analytics_events кестесі жоқ — тек тіркелген қолданушының user_library жазбасын жаңартамыз
+    if (user && isValidAnilistId(animeId)) {
+      await upsertUserHistorySql(user, {
+        animeId,
+        title: String(body.title || '').trim(),
+        posterUrl: String(body.posterUrl || '').trim(),
+        episodeNumber: Math.max(1, Number(body.episodeNumber ?? body.episode ?? 1) || 1),
+        positionSeconds: Math.max(0, Number(body.positionSeconds ?? 0) || 0),
+        durationSeconds: Math.max(0, Number(body.durationSeconds ?? 0) || 0),
+        selectedVoiceover: dubName || dubId || 'AniLibria',
+      });
     }
-    if (['kk', 'ru', 'en'].includes(lang)) {
-      db.analytics.languageCounts[lang] =
-        Number(db.analytics.languageCounts[lang] || 0) + 1;
-    }
-    if (animeId) {
-      const animeRecord = db.animes.find((a) => String(a.id) === animeId);
-      if (animeRecord) {
-        animeRecord.views = Number(animeRecord.views || 0) + 1;
-      }
-      const histIdx = db.history.findIndex((h) => String(h.animeId) === animeId);
-      if (histIdx >= 0) {
-        db.history[histIdx] = {
-          ...db.history[histIdx],
-          episodeNumber,
-          episode: episodeNumber,
-          positionSeconds,
-          ...(durationSeconds > 0 ? { durationSeconds } : {}),
-          selectedVoiceover: dubId || dubName || db.history[histIdx].selectedVoiceover,
-          voiceover: dubName || dubId || db.history[histIdx].voiceover,
-          selectedLanguage: lang || db.history[histIdx].selectedLanguage,
-          updatedAt: new Date().toISOString(),
-        };
-      } else if (body.title) {
-        db.history.unshift({
-          animeId,
-          title: String(body.title).trim(),
-          posterUrl: String(body.posterUrl || '').trim(),
-          episode: episodeNumber,
-          episodeNumber,
-          positionSeconds,
-          durationSeconds,
-          voiceover: dubName || dubId,
-          selectedVoiceover: dubId || dubName,
-          selectedLanguage: lang || null,
-          watchedEpisodes: [],
-          userEmail: identity.email || undefined,
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    }
-    return { animeId, dubId, dubName, language: lang };
-  });
 
-  recordAnalyticsEvent({
-    eventType: 'watch',
-    userEmail: identity.email || null,
-    animeId: animeId || null,
-    animeTitle: String(body.title || '').trim() || null,
-    voiceover: dubName || dubId || null,
-    language: lang || null,
-  }).catch(() => {});
-
-  return res.json({ success: true, data: recorded });
+    return res.json({
+      success: true,
+      data: { animeId, dubId, dubName, language: lang },
+    });
+  } catch (err) {
+    console.error('[Arigato] POST /api/analytics/watch failed:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.get('/api/notifications', async (req, res) => {
-  const db = await getDb();
-  const items = db.notifications
-    .slice()
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  res.json({
-    success: true,
-    count: items.length,
-    data: items,
-  });
+  try {
+    const items = await listNotificationsSql();
+    return res.json({
+      success: true,
+      count: items.length,
+      data: items,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -2253,269 +2372,334 @@ app.get('/api/notifications', async (req, res) => {
 // ---------------------------------------------------------------------------
 const KZ_MONTHS = ['Қаң', 'Ақп', 'Нау', 'Сәу', 'Мам', 'Мау', 'Шіл', 'Там', 'Қыр', 'Қаз', 'Қар', 'Жел'];
 
-app.get('/api/admin/stats', async (req, res) => {
-  const db = await getDb();
-  const now = new Date();
-  const todayKey = now.toISOString().slice(0, 10);
-  const currentYear = now.getUTCFullYear();
+// Нақты уақыттағы SQL COUNT(*) және GROUP BY статистикасы (бөлек analytics кестесінсіз)
+// ---------------------------------------------------------------------------
+// 5.5. SUBSCRIPTIONS (DEMO CHECKOUT) & AI ASSISTANT (JWT-PROTECTED)
+// ---------------------------------------------------------------------------
+const SUBSCRIPTION_PLANS = {
+  free: {
+    id: 'free',
+    monthlyKzt: 0,
+    yearlyKzt: 0,
+    aiDailyLimit: PLAN_AI_LIMITS.free,
+  },
+  plus: {
+    id: 'plus',
+    monthlyKzt: 990,
+    yearlyKzt: 9500,
+    yearlyDiscountPercent: 20,
+    aiDailyLimit: PLAN_AI_LIMITS.plus,
+  },
+  pro: {
+    id: 'pro',
+    monthlyKzt: 1990,
+    yearlyKzt: 19100,
+    yearlyDiscountPercent: 20,
+    aiDailyLimit: PLAN_AI_LIMITS.pro,
+  },
+};
 
-  const totalUsers = db.users.length;
-  const bannedUsers = db.users.filter((u) => u.isBanned === true).length;
-  const googleUsers = db.users.filter((u) => u.authProvider === 'google').length;
-  const emailUsers = totalUsers - googleUsers;
-
-  // DAU: unique users active today (from analytics + lastLoginAt today)
-  const todaySet = new Set(
-    Array.isArray(db.analytics.dailyActiveUsers[todayKey])
-      ? db.analytics.dailyActiveUsers[todayKey]
-      : [],
-  );
-  for (const u of db.users) {
-    if (String(u.lastLoginAt || '').slice(0, 10) === todayKey) {
-      todaySet.add(u.email || u.id);
-    }
-  }
-  const dau = todaySet.size;
-
-  // MAU: unique users active over past 30 days
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const mauSet = new Set();
-  for (const [dKey, list] of Object.entries(db.analytics.dailyActiveUsers)) {
-    const dt = new Date(dKey);
-    if (!Number.isNaN(dt.getTime()) && dt >= thirtyDaysAgo && Array.isArray(list)) {
-      for (const item of list) mauSet.add(item);
-    }
-  }
-  for (const u of db.users) {
-    const dt = new Date(u.lastLoginAt || u.createdAt || 0);
-    if (!Number.isNaN(dt.getTime()) && dt >= thirtyDaysAgo) {
-      mauSet.add(u.email || u.id);
-    }
-  }
-  const currentMonthKey = now.toISOString().slice(0, 7);
-  const recordedCurrentMonthUnique = Number(
-    db.analytics.monthlyTraffic[currentMonthKey]?.uniqueUsers || 0,
-  );
-  const mau = Math.max(mauSet.size, recordedCurrentMonthUnique);
-
-  // Yearly 12-month traffic chart
-  const yearlyTraffic = [];
-  for (let m = 0; m < 12; m += 1) {
-    const monthStr = String(m + 1).padStart(2, '0');
-    const key = `${currentYear}-${monthStr}`;
-    const stored = db.analytics.monthlyTraffic[key] || { visits: 0, uniqueUsers: 0 };
-    const monthLogins = db.users.filter((u) =>
-      String(u.lastLoginAt || u.createdAt || '').startsWith(key),
-    ).length;
-    yearlyTraffic.push({
-      monthKey: key,
-      label: KZ_MONTHS[m],
-      visits: Number(stored.visits || 0),
-      uniqueUsers: Math.max(Number(stored.uniqueUsers || 0), monthLogins),
-    });
-  }
-
-  // Daily 14-day traffic chart
-  const dailyTraffic = [];
-  for (let i = 13; i >= 0; i -= 1) {
-    const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-    const key = d.toISOString().slice(0, 10);
-    const visits = Number(db.analytics.dailyVisits[key] || 0);
-    const uniqueCount = Array.isArray(db.analytics.dailyActiveUsers[key])
-      ? db.analytics.dailyActiveUsers[key].length
-      : 0;
-    dailyTraffic.push({
-      dateKey: key,
-      label: key.slice(5), // MM-DD
-      visits,
-      dau: uniqueCount,
-    });
-  }
-
-  // Top Viewed Animes
-  const historyCountsByAnime = {};
-  for (const h of db.history) {
-    const aid = String(h.animeId || '');
-    if (aid) historyCountsByAnime[aid] = (historyCountsByAnime[aid] || 0) + 1;
-  }
-
-  const bookmarkCountsByAnime = {};
-  const bookmarkMetaByAnime = {};
-  for (const b of db.bookmarks) {
-    const aid = String(b.animeId || b.id || '');
-    if (aid) {
-      bookmarkCountsByAnime[aid] = (bookmarkCountsByAnime[aid] || 0) + 1;
-      bookmarkMetaByAnime[aid] = b;
-    }
-  }
-
-  const animeMap = new Map(db.animes.map((a) => [String(a.id), a]));
-  const topViewedAnimes = db.animes
-    .map((a) => ({
-      id: a.id,
-      title: a.englishTitle || a.title || a.romajiTitle,
-      englishTitle: a.englishTitle || a.title,
-      posterUrl: a.posterUrl,
-      rating: a.rating || 0,
-      status: a.status || 'TV',
-      views: Number(a.views || 0) + Number(historyCountsByAnime[a.id] || 0),
-      historyWatchers: Number(historyCountsByAnime[a.id] || 0),
-      bookmarkCount: Number(bookmarkCountsByAnime[a.id] || 0),
-    }))
-    .sort((a, b) => b.views - a.views)
-    .slice(0, 10);
-
-  // Top Bookmarked Animes (merges live bookmarks + catalog)
-  const allBookmarkedIds = new Set([
-    ...Object.keys(bookmarkCountsByAnime),
-  ]);
-  const topBookmarkedAnimes = Array.from(allBookmarkedIds)
-    .map((aid) => {
-      const cat = animeMap.get(aid);
-      const bm = bookmarkMetaByAnime[aid];
-      return {
-        id: aid,
-        title: cat?.englishTitle || cat?.title || cat?.romajiTitle || bm?.title || bm?.anime?.title || `Anime #${aid}`,
-        posterUrl: cat?.posterUrl || bm?.posterUrl || bm?.anime?.posterUrl || '',
-        rating: cat?.rating || bm?.anime?.rating || 8.5,
-        bookmarkCount: bookmarkCountsByAnime[aid] || 0,
-      };
-    })
-    .sort((a, b) => b.bookmarkCount - a.bookmarkCount)
-    .slice(0, 10);
-
-  // Language & Voiceover Analytics
-  const langTotals = {
-    kk: Number(db.analytics.languageCounts?.kk || 0),
-    ru: Number(db.analytics.languageCounts?.ru || 0),
-    en: Number(db.analytics.languageCounts?.en || 0),
-  };
-  const langSum = Math.max(1, langTotals.kk + langTotals.ru + langTotals.en);
-  const languageBreakdown = [
-    {
-      code: 'kk',
-      label: 'Қазақша (KK)',
-      count: langTotals.kk,
-      percent: Math.round((langTotals.kk / langSum) * 100),
-    },
-    {
-      code: 'ru',
-      label: 'Орысша (RU)',
-      count: langTotals.ru,
-      percent: Math.round((langTotals.ru / langSum) * 100),
-    },
-    {
-      code: 'en',
-      label: 'Ағылшынша (EN)',
-      count: langTotals.en,
-      percent: Math.round((langTotals.en / langSum) * 100),
-    },
-  ];
-
-  const voEntries = Object.entries(db.analytics.voiceoverCounts || {});
-  const voSum = Math.max(
-    1,
-    voEntries.reduce((acc, [, v]) => acc + Number(v || 0), 0),
-  );
-  const voiceoverBreakdown = voEntries
-    .map(([name, count]) => ({
-      name,
-      count: Number(count || 0),
-      percent: Math.round((Number(count || 0) / voSum) * 100),
-    }))
-    .sort((a, b) => b.count - a.count);
-
-  const totalViews = db.animes.reduce((acc, a) => acc + Number(a.views || 0), 0);
-
-  res.json({
+app.get('/api/subscription/plans', (_req, res) => {
+  return res.json({
     success: true,
-    generatedAt: now.toISOString(),
-    overview: {
-      totalUsers,
-      activeUsers: totalUsers - bannedUsers,
-      bannedUsers,
-      googleUsers,
-      emailUsers,
-      dau,
-      mau,
-      totalAnimes: db.animes.length,
-      totalBookmarks: db.bookmarks.length,
-      totalHistory: db.history.length,
-      totalNotifications: db.notifications.length,
-      totalViews,
-    },
-    yearlyTraffic,
-    dailyTraffic,
-    topViewedAnimes,
-    topBookmarkedAnimes,
-    languageBreakdown,
-    voiceoverBreakdown,
-    newAnimes: db.animes
-      .slice()
-      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-      .slice(0, 12),
-    recentNotifications: db.notifications.slice(0, 10),
+    isDemoMode: true,
+    plans: Object.values(SUBSCRIPTION_PLANS),
   });
+});
+
+app.get('/api/subscription/me', requireAuth, async (req, res) => {
+  try {
+    const safeUser = sanitizeUser(req.authUser);
+    const quota = computeAiQuotaFromUser(req.authUser);
+    const transactions = await listSubscriptionTransactionsSql({
+      userId: req.authUser.id,
+      limit: 20,
+    });
+    return res.json({
+      success: true,
+      plan: safeUser.plan,
+      planExpiresAt: safeUser.planExpiresAt,
+      planAutoRenew: safeUser.planAutoRenew,
+      quota,
+      user: safeUser,
+      transactions,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/subscription/demo-checkout', sensitiveRateLimiter, requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const planId = String(body.plan || '').trim().toLowerCase();
+    const billingCycle = String(body.billingCycle || 'monthly').trim().toLowerCase() === 'yearly'
+      ? 'yearly'
+      : 'monthly';
+    const planDef = SUBSCRIPTION_PLANS[planId];
+    if (!planDef) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PLAN',
+        message: 'Жарамсыз тариф таңдалды (free / plus / pro)',
+      });
+    }
+    const amountKzt = billingCycle === 'yearly' ? planDef.yearlyKzt : planDef.monthlyKzt;
+    const result = await activateUserSubscriptionSql({
+      user: req.authUser,
+      plan: planId,
+      billingCycle,
+      amountKzt,
+      isDemo: true,
+      autoRenew: planId !== 'free',
+    });
+    const safeUser = sanitizeUser(result.user);
+    return res.json({
+      success: true,
+      isDemo: true,
+      user: safeUser,
+      transaction: result.transaction,
+      quota: computeAiQuotaFromUser(result.user),
+    });
+  } catch (err) {
+    console.error('[Arigato Subscription] demo-checkout failed:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+const adminAiRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 240,
+  keyPrefix: 'ai_admin',
+});
+
+function aiRouteRateLimiter(req, res, next) {
+  if (isVerifiedAdminUser(req.authUser)) {
+    return adminAiRateLimiter(req, res, next);
+  }
+  return sensitiveRateLimiter(req, res, next);
+}
+
+app.get('/api/ai/quota', requireAuth, aiRouteRateLimiter, (req, res) => {
+  const quota = computeAiQuotaFromUser(req.authUser);
+  return res.json({
+    success: true,
+    ...quota,
+  });
+});
+
+app.post('/api/ai/recommend', requireAuth, aiRouteRateLimiter, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const prompt = String(body.prompt || body.message || '').trim();
+    const lang = String(body.lang || req.authUser.language || 'kk').trim().toLowerCase();
+    if (!prompt) {
+      return res.status(400).json({
+        success: false,
+        code: 'EMPTY_PROMPT',
+        message: 'Сұрағыңызды жазыңыз',
+      });
+    }
+
+    // Layer-1 Server Pre-Filter (runs BEFORE Gemini API and BEFORE deducting daily quota)
+    const preCheck = preFilterPrompt(prompt, lang);
+    if (preCheck.action === 'block' || preCheck.action === 'greeting') {
+      const currentQuota = computeAiQuotaFromUser(req.authUser);
+      console.log(`[Arigato AI] Served via prefilter-${preCheck.reason} (quota preserved)`);
+      return res.json({
+        success: true,
+        reply: preCheck.reply,
+        provider: `prefilter-${preCheck.reason}`,
+        blocked: preCheck.action === 'block',
+        recommendations: [],
+        quota: currentQuota,
+      });
+    }
+
+    const currentQuota = computeAiQuotaFromUser(req.authUser);
+    if (!currentQuota.unlimited && currentQuota.remaining <= 0) {
+      return res.status(429).json({
+        success: false,
+        code: 'AI_LIMIT_REACHED',
+        message: 'Бүгінгі AI сұраныс лимиті аяқталды. Тарифті жаңартыңыз.',
+        quota: currentQuota,
+      });
+    }
+
+    const [homeData, savedItems, historyItems] = await Promise.all([
+      getHomeCatalog({ forceRefresh: false, lang }).catch(() => ({})),
+      getUserSavedLibrarySql(req.authUser).catch(() => []),
+      getUserHistoryLibrarySql(req.authUser).catch(() => []),
+    ]);
+
+    const aiRes = await generateAiRecommendation({
+      prompt,
+      lang,
+      homeData,
+      savedItems,
+      historyItems,
+      favoriteGenres: req.authUser.favoriteGenres || [],
+    });
+
+    const hasValidReply = Boolean(aiRes && String(aiRes.reply || '').trim().length > 0);
+    const updatedQuota = hasValidReply
+      ? await consumeAiQuotaSql(req.authUser)
+      : currentQuota;
+
+    return res.json({
+      success: true,
+      reply: aiRes.reply,
+      provider: aiRes.provider,
+      recommendations: aiRes.recommendations,
+      quota: updatedQuota,
+    });
+  } catch (err) {
+    console.error('[Arigato AI] /api/ai/recommend failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'AI көмекші уақытша қолжетімсіз',
+    });
+  }
+});
+
+// Strict JWT Admin guard for ALL /api/admin/* endpoints
+app.use('/api/admin', sensitiveRateLimiter, requireAdmin);
+
+app.get('/api/admin/subscriptions', async (req, res) => {
+  try {
+    const planFilter = String(req.query.plan || '').trim().toLowerCase();
+    const summary = await getAdminSubscriptionsSummarySql({ planFilter });
+    return res.json({
+      success: true,
+      ...summary,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/users/:id/plan', async (req, res) => {
+  try {
+    const targetId = String(req.params.id || '').trim();
+    const body = req.body || {};
+    const planId = String(body.plan || 'free').trim().toLowerCase();
+    const billingCycle = String(body.billingCycle || 'monthly').trim().toLowerCase() === 'yearly'
+      ? 'yearly'
+      : 'monthly';
+    if (!SUBSCRIPTION_PLANS[planId]) {
+      return res.status(400).json({ success: false, error: 'Invalid plan (free/plus/pro)' });
+    }
+    const targetUser = await findUserByIdentifierSql({ id: targetId, email: targetId });
+    if (!targetUser) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    const result = await activateUserSubscriptionSql({
+      user: targetUser,
+      plan: planId,
+      billingCycle,
+      amountKzt: 0,
+      isDemo: false,
+      autoRenew: false,
+      durationDays: Number(body.durationDays) || (planId === 'free' ? 0 : 30),
+    });
+    return res.json({
+      success: true,
+      user: sanitizeUser(result.user),
+      transaction: result.transaction,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/stats', async (req, res) => {
+  try {
+    const stats = await getAdminStatsSql(KZ_MONTHS);
+    return res.json(stats);
+  } catch (err) {
+    console.error('[Arigato Admin] GET /api/admin/stats failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Статистиканы жүктеу кезінде қате орын алды',
+    });
+  }
 });
 
 // GET /api/admin/users
 app.get('/api/admin/users', async (req, res) => {
-  const db = await getDb();
-  const q = String(req.query.q || '').trim().toLowerCase();
-  let users = db.users.map(sanitizeUser);
-  if (q) {
-    users = users.filter(
-      (u) =>
-        String(u.email || '').toLowerCase().includes(q) ||
-        String(u.name || '').toLowerCase().includes(q) ||
-        String(u.username || '').toLowerCase().includes(q),
+  try {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const rawUsers = await listUsersSql();
+    let users = await Promise.all(
+      rawUsers.map(async (rawUser) => {
+        const clean = sanitizeUser(rawUser);
+        let savedCount = 0;
+        let watchedEpisodesCount = 0;
+        try {
+          const [saved, history] = await Promise.all([
+            getUserSavedLibrarySql(rawUser),
+            getUserHistoryLibrarySql(rawUser),
+          ]);
+          savedCount = Array.isArray(saved) ? saved.length : 0;
+          if (Array.isArray(history)) {
+            for (const h of history) {
+              if (Array.isArray(h.watchedEpisodes)) {
+                watchedEpisodesCount += h.watchedEpisodes.length;
+              }
+            }
+          }
+        } catch (_) {}
+        return {
+          ...clean,
+          savedCount,
+          watchedEpisodesCount,
+        };
+      }),
     );
+    if (q) {
+      users = users.filter(
+        (u) =>
+          String(u.email || '').toLowerCase().includes(q) ||
+          String(u.name || '').toLowerCase().includes(q) ||
+          String(u.username || '').toLowerCase().includes(q),
+      );
+    }
+    return res.json({
+      success: true,
+      count: users.length,
+      data: users,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
-  users.sort((a, b) =>
-    String(b.lastLoginAt || b.createdAt || '').localeCompare(
-      String(a.lastLoginAt || a.createdAt || ''),
-    ),
-  );
-  res.json({
-    success: true,
-    count: users.length,
-    data: users,
-  });
 });
 
 // POST /api/admin/users/:id/ban
 app.post('/api/admin/users/:id/ban', async (req, res) => {
-  const identifier = decodeURIComponent(String(req.params.id || '')).trim();
-  const explicitBan = req.body && typeof req.body.isBanned === 'boolean'
-    ? req.body.isBanned
-    : null;
-  const reason = String(req.body?.reason || '').trim();
+  try {
+    const identifier = decodeURIComponent(String(req.params.id || '')).trim();
+    const explicitBan = req.body && typeof req.body.isBanned === 'boolean'
+      ? req.body.isBanned
+      : null;
 
-  const updated = await mutateDb((db) => {
-    const user = findUserByIdentifier(db, { id: identifier, email: identifier });
-    if (!user) return null;
+    const updated = await setUserBanStatusSql(identifier, explicitBan);
+    if (!updated) {
+      return res.status(404).json({
+        success: false,
+        error: 'Қолданушы табылмады',
+      });
+    }
 
-    const nextBanned = explicitBan !== null ? explicitBan : !Boolean(user.isBanned);
-    user.isBanned = nextBanned;
-    user.bannedAt = nextBanned ? new Date().toISOString() : null;
-    user.banReason = nextBanned ? reason || 'Админ шешімімен бұғатталды' : null;
-    return user;
-  });
-
-  if (!updated) {
-    return res.status(404).json({
-      success: false,
-      error: 'Қолданушы табылмады',
+    return res.json({
+      success: true,
+      message: updated.isBanned
+        ? 'Қолданушы бұғатталды'
+        : 'Қолданушы бұғаттан шығарылды',
+      user: sanitizeUser(updated),
     });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
-
-  return res.json({
-    success: true,
-    message: updated.isBanned
-      ? 'Қолданушы бұғатталды'
-      : 'Қолданушы бұғаттан шығарылды',
-    user: sanitizeUser(updated),
-  });
 });
 
 // GET/POST/DELETE /api/admin/animes
@@ -2647,62 +2831,116 @@ app.delete('/api/admin/animes/:id', async (req, res) => {
   return res.json({ success: true, id });
 });
 
-// GET/POST/DELETE /api/admin/notifications
+// GET/POST/DELETE /api/admin/notifications (PostgreSQL `notifications` table)
 app.get('/api/admin/notifications', async (req, res) => {
-  const db = await getDb();
-  res.json({
-    success: true,
-    count: db.notifications.length,
-    data: db.notifications,
-  });
+  try {
+    const items = await listNotificationsSql();
+    return res.json({
+      success: true,
+      count: items.length,
+      data: items,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.post('/api/admin/notifications', async (req, res) => {
-  const body = req.body || {};
-  const title = String(body.title || '').trim();
-  const message = String(body.message || body.description || '').trim();
+  try {
+    const body = req.body || {};
+    const titleKk = String(body.titleKk || body.title_kk || body.title || '').trim();
+    const titleRu = String(body.titleRu || body.title_ru || '').trim() || null;
+    const titleEn = String(body.titleEn || body.title_en || '').trim() || null;
+    const bodyKk = String(body.bodyKk || body.body_kk || body.message || body.description || '').trim();
+    const bodyRu = String(body.bodyRu || body.body_ru || '').trim() || null;
+    const bodyEn = String(body.bodyEn || body.body_en || '').trim() || null;
 
-  if (!title || !message) {
-    return res.status(400).json({
-      success: false,
-      error: 'Хабарлама тақырыбы мен мәтіні міндетті',
-    });
-  }
-
-  const notification = await mutateDb((db) => {
-    const item = {
-      id: `notif_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
-      title,
-      message,
-      tag: String(body.tag || 'Жаңалық').trim(),
-      animeId: body.animeId ? String(body.animeId).trim() : null,
-      posterUrl: body.posterUrl ? String(body.posterUrl).trim() : null,
-      createdAt: new Date().toISOString(),
-    };
-    db.notifications.unshift(item);
-    if (db.notifications.length > 200) {
-      db.notifications = db.notifications.slice(0, 200);
+    if (!titleKk || !bodyKk) {
+      return res.status(400).json({
+        success: false,
+        error: 'Хабарлама тақырыбы мен мәтіні міндетті',
+      });
     }
-    return item;
-  });
 
-  return res.status(201).json({
-    success: true,
-    data: notification,
-  });
+    const notification = await createNotificationSql({
+      titleKk,
+      titleRu,
+      titleEn,
+      bodyKk,
+      bodyRu,
+      bodyEn,
+      animeId: body.animeId ? String(body.animeId).trim() : null,
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: notification,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.delete('/api/admin/notifications/:id', async (req, res) => {
-  const id = String(req.params.id || '').trim();
-  const removed = await mutateDb((db) => {
-    const before = db.notifications.length;
-    db.notifications = db.notifications.filter((n) => String(n.id) !== id);
-    return db.notifications.length < before;
-  });
-  if (!removed) {
-    return res.status(404).json({ success: false, error: 'Хабарлама табылмады' });
+  try {
+    const id = String(req.params.id || '').trim();
+    const removed = await deleteNotificationSql(id);
+    if (!removed) {
+      return res.status(404).json({ success: false, error: 'Хабарлама табылмады' });
+    }
+    return res.json({ success: true, id });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
-  return res.json({ success: true, id });
+});
+
+// GET/PATCH/DELETE /api/admin/reports (PostgreSQL `video_reports` table)
+app.get('/api/admin/reports', async (req, res) => {
+  try {
+    const items = await listVideoReportsSql();
+    return res.json({
+      success: true,
+      count: items.length,
+      data: items,
+    });
+  } catch (err) {
+    console.error('[Arigato Admin] GET /api/admin/reports failed:', err.message);
+    return res.status(500).json({
+      success: false,
+      error: 'Шағымдарды жүктеу кезінде қате орын алды',
+    });
+  }
+});
+
+app.patch('/api/admin/reports/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const status = String(req.body?.status || 'resolved').trim().toLowerCase();
+    const updated = await updateVideoReportStatusSql(id, status);
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'Шағым табылмады' });
+    }
+    return res.json({
+      success: true,
+      message: updated.status === 'resolved' ? 'Шағым шешілді деп белгіленді' : 'Мәртебе жаңартылды',
+      data: updated,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/admin/reports/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const removed = await deleteVideoReportSql(id);
+    if (!removed) {
+      return res.status(404).json({ success: false, error: 'Шағым табылмады' });
+    }
+    return res.json({ success: true, id });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // ---------------------------------------------------------------------------

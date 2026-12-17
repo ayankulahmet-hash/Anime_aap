@@ -666,21 +666,13 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // 3. Exact mobile HomeScreen section order:
-      // Танымал анимелер -> Аниме фильмдер -> Көруді жалғастыру
+      // Танымал анимелер -> Көруді жалғастыру -> Аптаның ТОП-10 рейтингі
       final popularFinder = find.text('Танымал анимелер');
       expect(popularFinder, findsOneWidget);
       final double popularY = tester.getTopLeft(popularFinder).dy;
 
-      // Scroll down slightly to ensure Аниме фильмдер and Көруді жалғастыру are laid out
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(tester.takeException(), isNull);
-
-      final moviesFinder = find.text('Аниме фильмдер');
-      expect(moviesFinder, findsOneWidget);
-
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+      // Scroll down to reveal Көруді жалғастыру and Аптаның ТОП-10 рейтингі
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -360));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
@@ -688,7 +680,15 @@ void main() {
       final continueFinder = find.text('Көруді жалғастыру');
       expect(continueFinder, findsOneWidget);
 
-      // Verify relative vertical order: Popular (above top after scroll or < Movies) < Movies < Continue
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.takeException(), isNull);
+
+      final top10Finder = find.text('Аптаның ТОП-10 рейтингі');
+      expect(top10Finder, findsOneWidget);
+
+      // Verify Popular peeks right below compact Hero
       expect(popularY, lessThan(size.height),
           reason: 'First row should peek right below compact Hero at $size');
     }
@@ -999,45 +999,78 @@ void main() {
       expect(tester.takeException(), isNull,
           reason: 'Initial render failed at $size');
 
+      final scrollFinder = find.byType(CustomScrollView);
+      final top10Finder = find.byKey(const ValueKey<String>('home_top_10_row'));
       final spotlight1Finder =
           find.byKey(const ValueKey<String>('home_spotlight_1'));
-      final spotlight2Finder =
-          find.byKey(const ValueKey<String>('home_spotlight_2'));
-      final topRatedFinder = find.text('Үздік рейтинг');
+      final moviesBentoFinder =
+          find.byKey(const ValueKey<String>('home_movies_bento'));
+      final genreExplorerFinder =
+          find.byKey(const ValueKey<String>('home_genre_explorer'));
 
+      // Scroll through lazy SliverList to reveal Top 10, Spotlight #1, Movies Bento, Genre Explorer
+      await tester.scrollUntilVisible(
+        top10Finder,
+        350,
+        scrollable: find.descendant(
+          of: scrollFinder,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.takeException(), isNull, reason: 'Top 10 overflow at $size');
+      expect(top10Finder, findsOneWidget, reason: 'Missing Top 10 at $size');
+
+      await tester.scrollUntilVisible(
+        spotlight1Finder,
+        350,
+        scrollable: find.descendant(
+          of: scrollFinder,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.takeException(), isNull,
+          reason: 'Spotlight #1 overflow at $size');
       expect(spotlight1Finder, findsOneWidget,
           reason: 'Missing Spotlight #1 at $size');
-      expect(spotlight2Finder, findsOneWidget,
-          reason: 'Missing Spotlight #2 at $size');
-      expect(topRatedFinder, findsOneWidget,
-          reason: 'Missing Top Rated at $size');
 
-      // Spotlight #1 < Spotlight #2 < Top Rated (page ends with carousels, NOT a lone Spotlight!)
-      final double y1 = tester.getTopLeft(spotlight1Finder).dy;
-      final double y2 = tester.getTopLeft(spotlight2Finder).dy;
-      final double yTopRated = tester.getTopLeft(topRatedFinder).dy;
-      expect(y1, lessThan(y2),
-          reason: 'Spotlight #1 must appear above Spotlight #2 at $size');
-      expect(y2, lessThan(yTopRated),
-          reason: 'Spotlight #2 must appear before Top Rated at $size');
-
-      // Ensure Spotlight #1 and Spotlight #2 show distinct animes (never duplicating Hero #0 or each other)
+      // Ensure Spotlight #1 never duplicates Hero #0
       final s1Texts = tester
           .widgetList<Text>(find.descendant(
               of: spotlight1Finder, matching: find.byType(Text)))
           .map((t) => t.data ?? '')
           .toList();
-      final s2Texts = tester
-          .widgetList<Text>(find.descendant(
-              of: spotlight2Finder, matching: find.byType(Text)))
-          .map((t) => t.data ?? '')
-          .toList();
       expect(s1Texts.contains('Spotlight Series 0'), isFalse,
           reason: 'Spotlight #1 must not duplicate Hero #0');
-      expect(s2Texts.contains('Spotlight Series 0'), isFalse,
-          reason: 'Spotlight #2 must not duplicate Hero #0');
-      expect(s1Texts.first, isNot(equals(s2Texts.first)),
-          reason: 'Spotlight #1 & #2 must show different animes');
+
+      await tester.scrollUntilVisible(
+        moviesBentoFinder,
+        400,
+        scrollable: find.descendant(
+          of: scrollFinder,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.takeException(), isNull,
+          reason: 'Movies Bento overflow at $size');
+      expect(moviesBentoFinder, findsOneWidget,
+          reason: 'Missing Movies Bento at $size');
+
+      await tester.scrollUntilVisible(
+        genreExplorerFinder,
+        400,
+        scrollable: find.descendant(
+          of: scrollFinder,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.takeException(), isNull,
+          reason: 'Genre Explorer overflow at $size');
+      expect(genreExplorerFinder, findsOneWidget,
+          reason: 'Missing Genre Explorer at $size');
     }
     await tester.pump(const Duration(milliseconds: 500));
   });
@@ -1182,5 +1215,199 @@ void main() {
     await tester.pump();
     expect(find.text('Бұл функция қазір жұмыс істемейді'), findsOneWidget);
     expect(AuthService.instance.isLoggedIn, isFalse);
+  });
+
+  testWidgets(
+      'InlineAnimePlayer places player on left (~65%) + Episodes & Dubs panel on right (~35%), shows Sequels row, and expands in-place',
+      (WidgetTester tester) async {
+    ApiService.disableNetworkSync = true;
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      ApiService.disableNetworkSync = false;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    // Verify zero raw translation keys across kk/ru/en
+    for (final lang in ['kk', 'ru', 'en']) {
+      for (final key in [
+        'nav_new',
+        'nav_popular',
+        'nav_categories',
+        'episode_number',
+        'player_next_episode_short',
+        'similar_anime_title',
+        'sequels_title',
+      ]) {
+        expect(
+          AppLocalizations.t(key, lang),
+          isNot(equals(key)),
+          reason: 'Raw key "$key" leaked for lang=$lang',
+        );
+      }
+    }
+
+    const animeWithSequel = AnimeModel(
+      id: '21',
+      title: 'One Piece',
+      englishTitle: 'One Piece',
+      rating: 8.8,
+      year: '1999',
+      episodes: '12',
+      computedEpisodes: 12,
+      genres: ['Action', 'Adventure'],
+      synopsis: 'Test synopsis.',
+      franchiseItems: [
+        FranchiseItem(
+          anilistId: 21,
+          type: 'SEASON',
+          format: 'TV',
+          seasonNumber: 1,
+          label: '1-маусым',
+          badge: '1-маусым',
+          title: 'One Piece',
+          episodesCount: 12,
+        ),
+        FranchiseItem(
+          anilistId: 141902,
+          type: 'MOVIE',
+          format: 'MOVIE',
+          seasonNumber: 0,
+          label: 'Фильм',
+          badge: 'Фильм',
+          title: 'One Piece Film: Red',
+          year: '2022',
+          episodesCount: 1,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const AnimeDetailScreen(anime: animeWithSequel),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Sequels horizontal row is rendered
+    expect(find.text('Жалғасы және байланысты бөлімдер'), findsOneWidget);
+    expect(find.text('One Piece Film: Red'), findsOneWidget);
+
+    // Tap Play ("Көру") to open InlineAnimePlayer
+    await tester.tap(find.text('Көру').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final playerFinder = find.byType(InlineAnimePlayer);
+    expect(playerFinder, findsOneWidget);
+    // Preview-before-play: centered "▶ Көру" Play button is shown instead of auto-playing
+    expect(
+      find.byKey(const ValueKey('inline_player_preview_play_btn')),
+      findsOneWidget,
+    );
+    // Left player (~65%) + Right "Бөлімдер мен дыбыстама" panel (~35%)
+    final panelHeaderFinder = find.text('Бөлімдер мен дыбыстама');
+    expect(panelHeaderFinder, findsOneWidget);
+    expect(tester.getRect(playerFinder).left, lessThan(200));
+    expect(tester.getRect(panelHeaderFinder).left, greaterThan(750));
+
+    // Verify Settings, Cast, ±10s, Fullscreen, and Report ("Қате видео?") controls are present
+    expect(find.byIcon(Icons.settings_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.cast_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.replay_10_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.forward_10_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.flag_outlined), findsOneWidget);
+    expect(find.text('Қате видео?'), findsOneWidget);
+
+    // Record exact State instance before fullscreen -> MUST stay identical (zero reload / zero new controller!)
+    final State playerStateBefore = tester.state(find.byType(InlineAnimePlayer));
+
+    // Scroll InlineAnimePlayer into viewport before tapping Fullscreen
+    await tester.ensureVisible(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Tap Fullscreen -> stays on AnimeDetailScreen with full-viewport OverlayEntry & IDENTICAL State instance
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(InlineAnimePlayer), findsOneWidget);
+    expect(
+      identical(playerStateBefore, tester.state(find.byType(InlineAnimePlayer))),
+      isTrue,
+      reason: 'Fullscreen enter must NEVER dispose/recreate InlineAnimePlayer State',
+    );
+    final fsRootFinder = find.byKey(const ValueKey('inline_player_fullscreen_root'));
+    expect(fsRootFinder, findsOneWidget);
+    final fsExitBtn = find.descendant(
+      of: fsRootFinder,
+      matching: find.byIcon(Icons.fullscreen_exit_rounded),
+    );
+    expect(fsExitBtn, findsOneWidget);
+    final fsRect = tester.getRect(fsRootFinder);
+    expect(fsRect.width, equals(1440));
+    expect(fsRect.height, equals(900));
+
+    // Tap Exit Fullscreen -> returns cleanly to inline view with IDENTICAL State instance
+    await tester.tap(fsExitBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      identical(playerStateBefore, tester.state(find.byType(InlineAnimePlayer))),
+      isTrue,
+      reason: 'Fullscreen exit must NEVER dispose/recreate InlineAnimePlayer State',
+    );
+    expect(find.byKey(const ValueKey('inline_player_fullscreen_root')), findsNothing);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+  });
+
+  test('Per-user isolation scopes SharedPreferences by email and clears memory on logout/account switch', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    ApiService.disableNetworkSync = true;
+    addTearDown(() async {
+      await AuthService.instance.logout();
+      ApiService.disableNetworkSync = false;
+    });
+
+    // User A signs in and saves bookmark + history
+    await AuthService.instance.signInWithSession(
+      username: 'User A',
+      email: 'user_a@arigato.kz',
+    );
+    BookmarkManager.save(sampleAnime.first);
+    await watchHistoryState.saveProgress(
+      animeId: '21',
+      title: 'One Piece',
+      episodeNumber: 5,
+      positionSeconds: 180,
+      durationSeconds: 1440,
+    );
+    expect(savedAnimeNotifier.value.length, equals(1));
+    expect(watchHistoryState.items.length, equals(1));
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('lib_user_a@arigato.kz_bookmarks'), isNotNull);
+    expect(prefs.getString('lib_user_a@arigato.kz_history'), isNotNull);
+
+    // Logout immediately clears in-memory lists
+    await AuthService.instance.logout();
+    expect(savedAnimeNotifier.value, isEmpty);
+    expect(watchHistoryState.items, isEmpty);
+
+    // User B signs in -> sees ZERO items from User A
+    await AuthService.instance.signInWithSession(
+      username: 'User B',
+      email: 'user_b@arigato.kz',
+    );
+    await BookmarkManager.loadBookmarks();
+    await watchHistoryState.loadHistory();
+    expect(savedAnimeNotifier.value, isEmpty);
+    expect(watchHistoryState.items, isEmpty);
   });
 }

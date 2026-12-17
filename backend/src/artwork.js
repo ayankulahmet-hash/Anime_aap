@@ -3,7 +3,9 @@
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMG_PREFIX = 'https://image.tmdb.org/t/p/';
 const TMDB_IMG_ORIGINAL = 'https://image.tmdb.org/t/p/original';
-const TMDB_IMG_W780 = 'https://image.tmdb.org/t/p/w780';
+const TMDB_IMG_W1280 = 'https://image.tmdb.org/t/p/w1280';
+const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_W342 = 'https://image.tmdb.org/t/p/w342';
 const FANART_TV_BASE = 'https://webservice.fanart.tv/v3/tv';
 const FANART_MOVIE_BASE = 'https://webservice.fanart.tv/v3/movies';
 const CACHE_SCHEMA_VERSION = 14;
@@ -226,7 +228,7 @@ function pickTmdbLogo(imgData) {
     return Number(b.width || 0) - Number(a.width || 0);
   });
 
-  return ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${pngs[0].file_path}`);
+  return ensureTmdbUrl(`${TMDB_IMG_W500}${pngs[0].file_path}`);
 }
 
 /**
@@ -293,21 +295,23 @@ function buildClean4kWallpapers(detailsRu, detailsEn, imgData) {
     ordered.push(entry);
   };
 
-  // Index 0 (Season 1 / Hero / Main page): ALWAYS exact official TMDB primary backdrop_path
+  // Index 0 (Season 1 / Hero / Main page): official TMDB primary backdrop_path in fast w1280
   if (primaryBackdropPath.startsWith('/')) {
     const matched = valid.find((b) => b.file_path === primaryBackdropPath);
     pushItem({
-      url: `${TMDB_IMG_ORIGINAL}${primaryBackdropPath}`,
+      url: `${TMDB_IMG_W1280}${primaryBackdropPath}`,
+      originalUrl: `${TMDB_IMG_ORIGINAL}${primaryBackdropPath}`,
       iso_639_1: matched ? matched.iso_639_1 || null : null,
       width: Number(matched?.width || 1920),
       source: 'tmdb_primary',
     });
   }
 
-  // Index 1..N (Season 2+): textless 4K/FullHD TMDB backdrops
+  // Index 1..N (Season 2+): textless HD TMDB backdrops in w1280
   for (const b of tier1Textless4kHd) {
     pushItem({
-      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      url: `${TMDB_IMG_W1280}${b.file_path}`,
+      originalUrl: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
       iso_639_1: null,
       width: Number(b.width || 0),
       source: 'tmdb',
@@ -315,7 +319,8 @@ function buildClean4kWallpapers(detailsRu, detailsEn, imgData) {
   }
   for (const b of tier2Other4kHd) {
     pushItem({
-      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      url: `${TMDB_IMG_W1280}${b.file_path}`,
+      originalUrl: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
       iso_639_1: b.iso_639_1 || null,
       width: Number(b.width || 0),
       source: 'tmdb',
@@ -323,7 +328,8 @@ function buildClean4kWallpapers(detailsRu, detailsEn, imgData) {
   }
   for (const b of tier3TextlessOther) {
     pushItem({
-      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      url: `${TMDB_IMG_W1280}${b.file_path}`,
+      originalUrl: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
       iso_639_1: null,
       width: Number(b.width || 0),
       source: 'tmdb',
@@ -331,7 +337,8 @@ function buildClean4kWallpapers(detailsRu, detailsEn, imgData) {
   }
   for (const b of tier4Remaining) {
     pushItem({
-      url: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
+      url: `${TMDB_IMG_W1280}${b.file_path}`,
+      originalUrl: `${TMDB_IMG_ORIGINAL}${b.file_path}`,
       iso_639_1: b.iso_639_1 || null,
       width: Number(b.width || 0),
       source: 'tmdb',
@@ -452,7 +459,10 @@ async function fetchShowMeta({
   const seriesPosterPath =
     detailsRu?.poster_path || detailsEn?.poster_path || firstImgPoster || '';
   const seriesPosterUrl = seriesPosterPath
-    ? ensureTmdbUrl(`${TMDB_IMG_W780}${seriesPosterPath}`)
+    ? ensureTmdbUrl(`${TMDB_IMG_W500}${seriesPosterPath}`)
+    : '';
+  const seriesPosterThumbUrl = seriesPosterPath
+    ? ensureTmdbUrl(`${TMDB_IMG_W342}${seriesPosterPath}`)
     : '';
 
   // Clean TMDB official TV seasons ONLY (season_number >= 1 && episode_count > 0)
@@ -482,8 +492,11 @@ async function fetchShowMeta({
           ? seriesPosterPath || s.poster_path || enS?.poster_path || ''
           : s.poster_path || enS?.poster_path || seriesPosterPath || '';
       const sPosterUrl = sPosterPath
-        ? ensureTmdbUrl(`${TMDB_IMG_W780}${sPosterPath}`)
+        ? ensureTmdbUrl(`${TMDB_IMG_W500}${sPosterPath}`)
         : seriesPosterUrl;
+      const sPosterThumbUrl = sPosterPath
+        ? ensureTmdbUrl(`${TMDB_IMG_W342}${sPosterPath}`)
+        : seriesPosterThumbUrl;
       const wpObj =
         cleanWallpapers.length > 0
           ? cleanWallpapers[(sNum - 1) % cleanWallpapers.length]
@@ -493,7 +506,9 @@ async function fetchShowMeta({
         name: cleanSeasonDisplayName(rawName, sNum),
         episodeCount: Number(s.episode_count || 0),
         posterUrl: sPosterUrl,
+        posterThumbUrl: sPosterThumbUrl,
         backdropUrl: wpObj ? ensureTmdbUrl(wpObj.url) : '',
+        backdropOriginalUrl: wpObj?.originalUrl ? ensureTmdbUrl(wpObj.originalUrl) : '',
         backdropIso639: wpObj ? wpObj.iso_639_1 : null,
         backdropWidth: wpObj ? wpObj.width : 0,
         overview: String(s.overview || enS?.overview || '').trim(),
@@ -647,10 +662,9 @@ async function resolveAnimeArtwork({
         ));
     }
 
-    // 1. Official TMDB Season Poster (w780):
-    //    GET /3/tv/{tmdbId}/season/{seasonNumber} -> season.poster_path (fallback main tv.poster_path)
+    // 1. Official TMDB Season Poster (w500 + lightweight w342 thumb):
     const posterUrl = ensureTmdbUrl(
-      (seasonData?.poster_path ? `${TMDB_IMG_W780}${seasonData.poster_path}` : '') ||
+      (seasonData?.poster_path ? `${TMDB_IMG_W500}${seasonData.poster_path}` : '') ||
         activeSeasonObj?.posterUrl ||
         showMeta.seriesPosterUrl ||
         '',
@@ -690,7 +704,7 @@ async function resolveAnimeArtwork({
           episodeNumber: epNum,
           title: String(ep.name || `${epNum}-серия`).trim(),
           stillUrl: stillPath
-            ? ensureTmdbUrl(`${TMDB_IMG_W780}${stillPath}`)
+            ? ensureTmdbUrl(`${TMDB_IMG_W500}${stillPath}`)
             : backdropUrl,
           overview: String(ep.overview || '').trim(),
           runtime: Number(ep.runtime || showMeta.episodeRunTime || 24),
@@ -713,6 +727,9 @@ async function resolveAnimeArtwork({
       tmdbId,
       tvdbId: showMeta.tvdbId,
       mediaType,
+      titleRu: showMeta.titleRu || '',
+      overviewRu: showMeta.overviewRu || '',
+      overviewEn: showMeta.overviewEn || '',
       seasonNumber: mappedSeason,
       seasonName: activeSeasonObj?.name || cleanSeasonDisplayName(seasonData?.name, mappedSeason),
       seasonOverview: String(

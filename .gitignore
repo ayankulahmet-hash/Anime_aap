@@ -55,10 +55,17 @@ backend/.env
 # Node.js / Build / Android / Logs
 node_modules/
 **/node_modules/
+backend/node_modules/
 build/
+**/build/
+android/build/
 android/.gradle/
 android/.kotlin/
 android/local.properties
 flutter_*.log
+*.apk
+*.tmp
+*.bak
+backend/data/*.cache*
 
 

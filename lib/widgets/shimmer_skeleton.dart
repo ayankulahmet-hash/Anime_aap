@@ -1,10 +1,162 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter/scheduler.dart';
 
-import '../core/theme/app_colors.dart';
+/// Single shared shimmer clock for the entire app.
+/// Uses ONE ref-counted [Ticker] driving a [ValueNotifier<double>] (0.0 -> 1.0)
+/// so 1 or 100 skeletons share the exact same lightweight 60/120Hz rhythm and
+/// stop ticking completely when no skeleton is mounted.
+class ArigatoShimmerClock {
+  ArigatoShimmerClock._();
+  static final ArigatoShimmerClock instance = ArigatoShimmerClock._();
 
-/// Постер суреттері жүктелгенде сұр жәшіктің орнына көмір-қара OLED
-/// қабаттарында (`#121215` -> `#23232B`) жұмсақ жылтырайтын shimmer плейсхолдері.
+  static const int _periodMicros = 1400000; // 1.4s sweep
+
+  final ValueNotifier<double> progress = ValueNotifier<double>(0.0);
+  Ticker? _ticker;
+  int _refCount = 0;
+
+  void retain() {
+    _refCount++;
+    if (_refCount == 1) {
+      _ticker ??= Ticker(_onTick);
+      if (!_ticker!.isActive) {
+        _ticker!.start();
+      }
+    }
+  }
+
+  void release() {
+    if (_refCount > 0) _refCount--;
+    if (_refCount == 0 && _ticker != null) {
+      _ticker!.stop();
+      _ticker!.dispose();
+      _ticker = null;
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    final double phase =
+        (elapsed.inMicroseconds % _periodMicros) / _periodMicros;
+    progress.value = phase;
+  }
+}
+
+class _SlidingGradientTransform extends GradientTransform {
+  const _SlidingGradientTransform(this.slidePercent);
+
+  final double slidePercent;
+
+  @override
+  Matrix4? transform(Rect bounds, {TextDirection? textDirection}) {
+    return Matrix4.translationValues(bounds.width * slidePercent, 0.0, 0.0);
+  }
+}
+
+/// Base GPU-friendly shimmer surface (zero saveLayer, RepaintBoundary isolated,
+/// shared ticker, theme-aware Dark/Light colors, reduce-motion compliant).
+class _SharedShimmerSurface extends StatefulWidget {
+  const _SharedShimmerSurface({
+    required this.borderRadius,
+    this.width,
+    this.height,
+    this.border,
+  });
+
+  final BorderRadiusGeometry borderRadius;
+  final double? width;
+  final double? height;
+  final BoxBorder? border;
+
+  @override
+  State<_SharedShimmerSurface> createState() => _SharedShimmerSurfaceState();
+}
+
+class _SharedShimmerSurfaceState extends State<_SharedShimmerSurface> {
+  bool _retained = false;
+
+  void _syncClock(bool animate) {
+    if (animate && !_retained) {
+      ArigatoShimmerClock.instance.retain();
+      _retained = true;
+    } else if (!animate && _retained) {
+      ArigatoShimmerClock.instance.release();
+      _retained = false;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _syncClock(!reduceMotion);
+  }
+
+  @override
+  void dispose() {
+    _syncClock(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    final Color baseColor =
+        isDark ? const Color(0xFF141419) : const Color(0xFFE5E7EE);
+    final Color highlightColor =
+        isDark ? const Color(0xFF252530) : const Color(0xFFF7F8FC);
+
+    if (reduceMotion) {
+      return SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: baseColor,
+            borderRadius: widget.borderRadius,
+            border: widget.border,
+          ),
+        ),
+      );
+    }
+
+    return RepaintBoundary(
+      child: ValueListenableBuilder<double>(
+        valueListenable: ArigatoShimmerClock.instance.progress,
+        builder: (context, t, _) {
+          // Sweep smoothly from -1.4 to +1.4 across the element width
+          final double slide = -1.4 + (t * 2.8);
+          return SizedBox(
+            width: widget.width,
+            height: widget.height,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: widget.borderRadius,
+                border: widget.border,
+                gradient: LinearGradient(
+                  begin: const Alignment(-1.0, -0.2),
+                  end: const Alignment(1.0, 0.2),
+                  colors: <Color>[
+                    baseColor,
+                    baseColor,
+                    highlightColor,
+                    baseColor,
+                    baseColor,
+                  ],
+                  stops: const <double>[0.0, 0.30, 0.50, 0.70, 1.0],
+                  transform: _SlidingGradientTransform(slide),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Постерлер мен баннерлер үшін тік бұрышты (`BorderRadius.zero`) shimmer плейсхолдері.
 class PosterShimmerPlaceholder extends StatelessWidget {
   const PosterShimmerPlaceholder({
     super.key,
@@ -19,28 +171,11 @@ class PosterShimmerPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppColors.of(context);
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final box = Container(
+    return _SharedShimmerSurface(
       width: width ?? double.infinity,
       height: height ?? double.infinity,
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: borderRadius ?? BorderRadius.zero,
-      ),
+      borderRadius: borderRadius ?? BorderRadius.zero,
     );
-
-    if (reduceMotion) {
-      return box;
-    }
-
-    return box
-        .animate(onPlay: (controller) => controller.repeat())
-        .shimmer(
-          duration: 1200.ms,
-          color: palette.shimmerHighlight.withValues(alpha: 0.72),
-          angle: 0.35,
-        );
   }
 }
 
@@ -51,36 +186,64 @@ class ShimmerBox extends StatelessWidget {
     this.width,
     this.height,
     this.borderRadius,
+    this.border,
   });
 
   final double? width;
   final double? height;
   final BorderRadiusGeometry? borderRadius;
+  final BoxBorder? border;
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppColors.of(context);
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final box = Container(
+    return _SharedShimmerSurface(
       width: width,
       height: height,
-      decoration: BoxDecoration(
-        color: palette.secondarySurface,
-        borderRadius: borderRadius ?? BorderRadius.circular(6),
-      ),
+      borderRadius: borderRadius ?? BorderRadius.circular(6),
+      border: border,
     );
-
-    if (reduceMotion) {
-      return box;
-    }
-
-    return box
-        .animate(onPlay: (controller) => controller.repeat())
-        .shimmer(
-          duration: 1200.ms,
-          color: palette.shimmerHighlight.withValues(alpha: 0.75),
-          angle: 0.35,
-        );
   }
 }
 
+/// Қаңқадан нақты контентке жұмсақ ауысу (220ms easeOutCubic, reduce-motion сақтайды).
+class SkeletonCrossfade extends StatelessWidget {
+  const SkeletonCrossfade({
+    super.key,
+    required this.isLoading,
+    required this.skeleton,
+    required this.child,
+    this.duration = const Duration(milliseconds: 220),
+  });
+
+  final bool isLoading;
+  final Widget skeleton;
+  final Widget child;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      return isLoading ? skeleton : child;
+    }
+
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) {
+        return Stack(
+          alignment: Alignment.topLeft,
+          children: <Widget>[
+            ...previousChildren,
+            if (currentChild != null) currentChild,
+          ],
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey<bool>(isLoading),
+        child: isLoading ? skeleton : child,
+      ),
+    );
+  }
+}

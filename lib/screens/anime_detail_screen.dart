@@ -16,16 +16,19 @@ import '../data/anime_repository.dart';
 import '../data/api_service.dart';
 import '../data/bookmark_state.dart';
 import '../data/downloads_state.dart';
+import '../data/russian_title_cache.dart';
 import '../data/watch_history_state.dart';
 import '../utils/platform_layout.dart';
+import '../utils/web_url_sync.dart';
 import '../widgets/arigato_header.dart';
 import '../widgets/inline_anime_player.dart';
+import '../widgets/micro_feedback.dart';
 import '../widgets/mascot_empty_state.dart';
 import '../widgets/popular_card.dart';
+import '../widgets/screen_skeletons.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
-import 'anime_player_screen.dart';
 import 'main_shell.dart';
 
 /// Аниме туралы толық ақпарат және бөлімдер экраны (Anime Detail Screen)
@@ -38,6 +41,7 @@ class AnimeDetailScreen extends StatefulWidget {
     this.posterUrl = '',
     this.subtitleInfo = '',
     this.rating = 0.0,
+    this.initialEpisode,
   });
 
   final AnimeModel? anime;
@@ -46,6 +50,7 @@ class AnimeDetailScreen extends StatefulWidget {
   final String posterUrl;
   final String subtitleInfo;
   final double rating;
+  final int? initialEpisode;
 
   @override
   State<AnimeDetailScreen> createState() => _AnimeDetailScreenState();
@@ -82,7 +87,9 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   final ValueNotifier<bool> _isDesktopScrolledNotifier =
       ValueNotifier<bool>(false);
   final GlobalKey _inlinePlayerSectionKey = GlobalKey();
+  final GlobalKey _inlinePlayerWidgetKey = GlobalKey();
   bool _isInlinePlayerOpen = false;
+  bool _isPlayerFullscreen = false;
   int _inlinePlayerEpisode = 1;
   int _inlinePlayerInitialPosition = 0;
 
@@ -96,6 +103,10 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
       _inlinePlayerEpisode = safeEp;
       _inlinePlayerInitialPosition = initialPosition > 0 ? initialPosition : 0;
     });
+    final String activeId = _currentAnime.id.trim();
+    if (activeId.isNotEmpty) {
+      syncBrowserUrl('/anime/$activeId?ep=$safeEp');
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final ctx = _inlinePlayerSectionKey.currentContext;
@@ -129,13 +140,85 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   void initState() {
     super.initState();
     _loadedAnime = widget.anime;
+    if (widget.initialEpisode != null && widget.initialEpisode! > 0) {
+      _inlinePlayerEpisode = widget.initialEpisode!;
+      _isInlinePlayerOpen = true;
+    }
+    final String initId = (widget.anime?.id ?? widget.id).trim();
+    if (initId.isNotEmpty) {
+      syncBrowserUrl(
+        widget.initialEpisode != null && widget.initialEpisode! > 0
+            ? '/anime/$initId?ep=${widget.initialEpisode}'
+            : '/anime/$initId',
+      );
+    }
     _mobileScrollController.addListener(_onMobileScroll);
     _desktopScrollController.addListener(_onDesktopScroll);
+    RussianTitleCache.changeNotifier.addListener(_onDetailDisplayCacheChanged);
+    localeNotifier.addListener(_onDetailLocaleChanged);
     _initScreenData();
+  }
+
+  void _onDetailDisplayCacheChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onDetailLocaleChanged() {
+    if (!mounted) return;
+    _queueDetailLazyKkTranslation(_currentAnime);
+    setState(() {});
+  }
+
+  void _queueDetailLazyKkTranslation(AnimeModel anime) {
+    if (localeNotifier.currentLanguage != 'kk' || anime.id.trim().isEmpty) {
+      return;
+    }
+    final List<Map<String, String>> items = [];
+    if ((anime.titleKk ?? '').trim().isEmpty) {
+      final srcTitle = (anime.titleRu ?? '').trim().isNotEmpty
+          ? anime.titleRu!.trim()
+          : anime.displayTitle('en');
+      if (srcTitle.isNotEmpty) {
+        items.add({
+          'key': 'anime:${anime.id}:title',
+          'text': srcTitle,
+          'sourceLang': (anime.titleRu ?? '').trim().isNotEmpty ? 'ru' : 'en',
+        });
+      }
+    }
+    if ((anime.descriptionKk ?? '').trim().isEmpty) {
+      final srcDesc = (anime.descriptionRu ?? '').trim().isNotEmpty
+          ? anime.descriptionRu!.trim()
+          : anime.synopsis.trim();
+      if (srcDesc.isNotEmpty) {
+        items.add({
+          'key': 'anime:${anime.id}:desc',
+          'text': srcDesc,
+          'sourceLang':
+              (anime.descriptionRu ?? '').trim().isNotEmpty ? 'ru' : 'en',
+        });
+      }
+    }
+    for (final ep in _episodes.take(15)) {
+      final rawEpTitle = ep.title.trim();
+      if (rawEpTitle.isNotEmpty && !rawEpTitle.contains('-бөлім')) {
+        items.add({
+          'key': 'ep:${anime.id}:${ep.number}',
+          'text': rawEpTitle,
+          'sourceLang': 'ru',
+        });
+      }
+    }
+    if (items.isNotEmpty) {
+      RussianTitleCache.requestLazyTranslate(targetLang: 'kk', items: items);
+    }
   }
 
   @override
   void dispose() {
+    RussianTitleCache.changeNotifier
+        .removeListener(_onDetailDisplayCacheChanged);
+    localeNotifier.removeListener(_onDetailLocaleChanged);
     _mobileScrollController.removeListener(_onMobileScroll);
     _mobileScrollController.dispose();
     _desktopScrollController.removeListener(_onDesktopScroll);
@@ -198,6 +281,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     ];
     _buildEpisodeListFromAnime(initial);
     _isLoadingEpisodes = false;
+    _queueDetailLazyKkTranslation(initial);
 
     if (!ApiService.isValidAnilistId(initial.id)) {
       return;
@@ -241,6 +325,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
         });
         unawaited(_loadArtworkForAnime(targetAnime));
         unawaited(_loadSimilarAnimes(targetAnime));
+        _queueDetailLazyKkTranslation(targetAnime);
       }
 
       // Маусымдар тізімін ТЕК TMDB ресми маусымдарынан құру (жасанды 5-маусым/6-маусым болмайды)
@@ -264,19 +349,64 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     if (_isLoadingSimilar) return;
     _isLoadingSimilar = true;
     try {
-      List<AnimeModel> list = [];
-      if (anime.genres.isNotEmpty) {
-        list = await AnimeRepository.fetchAnimeByCategory(
-          anime.genres.first,
-          1,
-          12,
+      final Set<String> baseGenres = anime.genres
+          .map((g) => g.trim().toLowerCase())
+          .where((g) => g.isNotEmpty)
+          .toSet();
+      final List<String> primaryGenres = anime.genres
+          .map((g) => g.trim())
+          .where((g) => g.isNotEmpty)
+          .take(2)
+          .toList();
+
+      final Map<String, AnimeModel> pool = {};
+      if (primaryGenres.isNotEmpty) {
+        final lists = await Future.wait(
+          primaryGenres.map(
+            (g) => AnimeRepository.fetchAnimeByCategory(g, 1, 16)
+                .catchError((_) => <AnimeModel>[]),
+          ),
         );
+        for (final batch in lists) {
+          for (final item in batch) {
+            if (item.id.trim() != anime.id.trim()) {
+              pool.putIfAbsent(item.id.trim(), () => item);
+            }
+          }
+        }
       }
-      if (list.isEmpty) {
-        list = await AnimeRepository.fetchTrendingAnime(page: 1, perPage: 12);
+      if (pool.isEmpty) {
+        final trending =
+            await AnimeRepository.fetchTrendingAnime(page: 1, perPage: 16);
+        for (final item in trending) {
+          if (item.id.trim() != anime.id.trim()) {
+            pool.putIfAbsent(item.id.trim(), () => item);
+          }
+        }
       }
-      final filtered =
-          list.where((item) => item.id != anime.id).take(10).toList();
+
+      int genreOverlapCount(AnimeModel candidate) {
+        if (baseGenres.isEmpty) return 0;
+        int count = 0;
+        for (final g in candidate.genres) {
+          if (baseGenres.contains(g.trim().toLowerCase())) count++;
+        }
+        return count;
+      }
+
+      final List<AnimeModel> candidates = pool.values.toList();
+      final List<AnimeModel> matched = baseGenres.isNotEmpty
+          ? candidates.where((c) => genreOverlapCount(c) >= 1).toList()
+          : candidates;
+      final List<AnimeModel> toSort = matched.isNotEmpty ? matched : candidates;
+
+      toSort.sort((a, b) {
+        final int diff = genreOverlapCount(b).compareTo(genreOverlapCount(a));
+        if (diff != 0) return diff;
+        return b.rating.compareTo(a.rating);
+      });
+
+      final filtered = toSort.take(16).toList();
       if (mounted) {
         setState(() {
           _similarAnimes = filtered;
@@ -379,12 +509,29 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   }
 
   String get _resolvedSynopsis {
+    final String lang = localeNotifier.currentLanguage;
+    final String localized = _currentAnime.displayDescription(lang).trim();
+    if (lang == 'kk') {
+      final String? kkCached =
+          RussianTitleCache.getDisplay('kk', 'anime:${_currentAnime.id}:desc');
+      if ((_currentAnime.descriptionKk ?? '').trim().isNotEmpty) {
+        return _currentAnime.descriptionKk!.trim();
+      }
+      if (kkCached != null && kkCached.trim().isNotEmpty) {
+        return kkCached.trim();
+      }
+    }
+    if (localized.isNotEmpty &&
+        (lang == 'ru' || lang == 'kk') &&
+        ((_currentAnime.descriptionRu ?? '').trim().isNotEmpty ||
+            (_currentAnime.descriptionKk ?? '').trim().isNotEmpty)) {
+      return localized;
+    }
     final activeOv = (_activeSeasonItem?.overview ?? '').trim();
     if (activeOv.isNotEmpty) return activeOv;
     final overrideOv = (_selectedSeasonOverviewOverride ?? '').trim();
     if (overrideOv.isNotEmpty) return overrideOv;
-    final base = _currentAnime.synopsis.trim();
-    if (base.isNotEmpty) return base;
+    if (localized.isNotEmpty) return localized;
     return _currentAnime.displayTitle();
   }
 
@@ -906,46 +1053,82 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     String? videoUrl,
     int initialPosition = 0,
   }) {
-    final anime = _currentAnime;
-    final List<PlayerEpisodeItem> playerEpisodes = _episodes
+    // Бөлек AnimePlayerScreen бетіне ЕШҚАШАН өтпей, тікелей кіріктірілген плеерде ойнатамыз!
+    _startInlinePlayback(
+      episodeNumber: episodeNumber,
+      initialPosition: initialPosition,
+    );
+  }
+
+  Widget _buildInlinePlayerWidget(
+    AnimeModel anime, {
+    required bool isFullscreen,
+    bool showSidePanel = false,
+  }) {
+    final bool isKk = localeNotifier.currentLanguage == 'kk';
+    final List<InlinePlayerEpisodeItem> playerEpisodes = _episodes
         .map(
-          (e) => PlayerEpisodeItem(
+          (e) => InlinePlayerEpisodeItem(
             number: e.number,
-            title: e.title,
+            title: isKk
+                ? (RussianTitleCache.getDisplay(
+                        'kk', 'ep:${anime.id}:${e.number}') ??
+                    e.title)
+                : e.title,
             thumbnailUrl: e.thumbnailUrl,
           ),
         )
         .toList();
-    final String baseEn = anime.englishTitle.trim().isNotEmpty
-        ? anime.englishTitle.trim()
-        : anime.displayTitle();
-    final String seasonAwareOriginal = (!anime.isMovie &&
-            _selectedSeason > 1 &&
-            !baseEn.toLowerCase().contains('season $_selectedSeason') &&
-            !baseEn.toLowerCase().contains('final season') &&
-            !baseEn.toLowerCase().contains('part '))
-        ? '$baseEn Season $_selectedSeason'
-        : (anime.isMovie ? baseEn : anime.originalTitle);
-    final AnimeModel playerAnime = (!anime.isMovie && _selectedSeason > 1)
-        ? anime.copyWith(
-            englishTitle: seasonAwareOriginal,
-          )
-        : anime;
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AnimePlayerScreen(
-          anime: playerAnime,
-          animeTitle: anime.displayTitle(),
-          originalTitle: seasonAwareOriginal,
-          russianTitle: anime.targetRussianTitle,
-          episodeNumber: episodeNumber,
-          initialPosition: initialPosition,
-          episodeTitle: episodeTitle,
-          thumbnailUrl: thumbnailUrl ?? anime.bannerUrl,
-          videoUrl: videoUrl ?? '',
-          episodes: playerEpisodes,
-        ),
-      ),
+
+    final List<InlinePlayerSeasonOption> seasonOptions = _seasons
+        .map(
+          (s) => InlinePlayerSeasonOption(
+            seasonNumber: s.seasonNumber,
+            label: AppLocalizations.tp(
+              'season_label_num',
+              {'num': '${s.seasonNumber}'},
+            ),
+          ),
+        )
+        .toList();
+
+    return InlineAnimePlayer(
+      key: _inlinePlayerWidgetKey,
+      anime: anime,
+      episodeNumber: _inlinePlayerEpisode,
+      episodeTitle: _resolveEpisodeTitle(_inlinePlayerEpisode, anime),
+      totalEpisodes: _episodes.isNotEmpty
+          ? _episodes.length
+          : anime.computedEpisodes,
+      episodes: playerEpisodes,
+      seasonOptions: seasonOptions,
+      selectedSeasonNumber: _selectedSeason,
+      onSeasonChanged: (seasonNum) {
+        final matched = _seasons
+            .where((s) => s.seasonNumber == seasonNum)
+            .cast<AnimeSeasonItem?>()
+            .firstWhere((s) => s != null, orElse: () => null);
+        if (matched != null) {
+          unawaited(_selectSeason(matched));
+        }
+      },
+      showSidePanel: showSidePanel,
+      initialPositionSeconds: _inlinePlayerInitialPosition,
+      isFullscreen: isFullscreen,
+      onFullscreenChanged: (enterFs) {
+        if (!mounted) return;
+        setState(() => _isPlayerFullscreen = enterFs);
+      },
+      onEpisodeChanged: (nextEp) {
+        setState(() {
+          _inlinePlayerEpisode = nextEp;
+          _inlinePlayerInitialPosition = 0;
+        });
+        final String activeId = _currentAnime.id.trim();
+        if (activeId.isNotEmpty) {
+          syncBrowserUrl('/anime/$activeId?ep=$nextEp');
+        }
+      },
     );
   }
 
@@ -960,28 +1143,26 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     return AppLocalizations.tp('episode_item_title', {'num': '$episodeNumber'});
   }
 
+  bool _shareCopied = false;
+  Timer? _shareCopiedTimer;
+
   void _showNotice(String message) {
-    final theme = Theme.of(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            message,
-            style: AppTheme.body(color: theme.colorScheme.onSurface),
-          ),
-          backgroundColor: theme.cardColor,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1400),
-        ),
-      );
+    // Routine actions use in-place micro-animations (bookmark ripple, inline ✓)
+    // instead of bottom SnackBars.
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([themeController, localeNotifier]),
-      builder: (context, _) {
+    return PopScope(
+      canPop: !_isPlayerFullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isPlayerFullscreen && mounted) {
+          setState(() => _isPlayerFullscreen = false);
+        }
+      },
+      child: ListenableBuilder(
+        listenable: Listenable.merge([themeController, localeNotifier]),
+        builder: (context, _) {
         final anime = _currentAnime;
         final bool isLongSeries = _episodes.length > _kRangeSize;
         final int totalRanges =
@@ -1005,6 +1186,10 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
               width: screenWidth,
             );
             final double hPad = math.max(32.0, screenWidth * 0.05);
+
+            // Ескерту: Толық экран (100vw x 100vh) InlineAnimePlayer ішінде OverlayEntry
+            // арқылы дәл сол VideoPlayerController-ді үзбей жаяды — сондықтан бұл жерде
+            // Scaffold ауыстырмаймыз және InlineAnimePlayer-ді ешқашан қайта құрмаймыз!
 
             // 1. Планшет / Ноутбук / ПК (shortestSide >= 600):
             // Бірыңғай мөлдір жоғарғы панель + SingleChildScrollView ішінде ConstrainedBox(minHeight: screenHeight) Hero
@@ -1030,57 +1215,43 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                             screenHeight: screenHeight,
                           ),
 
-                          // 2) Hero астына кіріктірілген Плеер (maxWidth: 1120, 16:9)
+                          // 2) Hero астына кіріктірілген Плеер:
+                          // width >= 850 кезінде 2 бағанды Row (сол жақта ~65% Плеер, оң жақта ~35% #0D0D11 «Бөлімдер мен дыбыстама» панелі)
                           KeyedSubtree(
                             key: _inlinePlayerSectionKey,
                             child: _isInlinePlayerOpen
-                                ? Padding(
-                                    padding: EdgeInsets.fromLTRB(
-                                      hPad,
-                                      36,
-                                      hPad,
-                                      44,
-                                    ),
-                                    child: InlineAnimePlayer(
-                                      anime: anime,
-                                      episodeNumber: _inlinePlayerEpisode,
-                                      episodeTitle: _resolveEpisodeTitle(
-                                        _inlinePlayerEpisode,
-                                        anime,
+                                ? Align(
+                                    alignment: Alignment.topCenter,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: Responsive.contentMaxWidth,
                                       ),
-                                      totalEpisodes: _episodes.isNotEmpty
-                                          ? _episodes.length
-                                          : anime.computedEpisodes,
-                                      initialPositionSeconds:
-                                          _inlinePlayerInitialPosition,
-                                      onEpisodeChanged: (nextEp) {
-                                        setState(() {
-                                          _inlinePlayerEpisode = nextEp;
-                                          _inlinePlayerInitialPosition = 0;
-                                        });
-                                      },
-                                      onOpenFullscreen: (epNum, posSec) {
-                                        _openPlayer(
-                                          episodeNumber: epNum,
-                                          episodeTitle: _resolveEpisodeTitle(
-                                            epNum,
-                                            anime,
-                                          ),
-                                          thumbnailUrl: _resolvedBackdropUrl,
-                                          initialPosition: posSec,
-                                        );
-                                      },
+                                      child: Padding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          hPad,
+                                          36,
+                                          hPad,
+                                          44,
+                                        ),
+                                        child: _buildInlinePlayerWidget(
+                                          anime,
+                                          isFullscreen: _isPlayerFullscreen,
+                                          showSidePanel: screenWidth >= 850,
+                                        ),
+                                      ),
                                     ),
                                   )
                                 : const SizedBox(height: 24),
                           ),
 
-                          // 3) Ұқсас анимелер бөлімі (Similar Animes Grid)
-                          if (_similarAnimes.isNotEmpty || _isLoadingSimilar)
-                            _buildDesktopSimilarAnimesSection(
-                              context,
-                              horizontalPadding: hPad,
-                            ),
+                          // 3) Төменгі ұсыныстар: Басты беттегідей 0px тік бұрышты көлденең 2 сырғымалы қатар
+                          //    1-қатар: Жалғасы және байланысты бөлімдер (SEQUEL / PREQUEL / SIDE_STORY / MOVIE)
+                          //    2-қатар: Осы жанрдағы ұқсас анимелер
+                          _buildDesktopDiscoveryRows(
+                            context,
+                            anime: anime,
+                            horizontalPadding: hPad,
+                          ),
 
                           const SizedBox(height: 56),
                         ],
@@ -1120,6 +1291,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
           },
         );
       },
+      ),
     );
   }
 
@@ -1129,17 +1301,21 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   // ═══════════════════════════════════════════════════════════════════════════
 
   void _shareAnime(AnimeModel anime) {
-    final String shareText = AppLocalizations.tp(
-      'share_message_template',
-      {'title': anime.displayTitle()},
-    );
+    final String path = _inlinePlayerEpisode > 1 || _isInlinePlayerOpen
+        ? '/anime/${anime.id}?ep=$_inlinePlayerEpisode'
+        : '/anime/${anime.id}';
+    final String shareUrl = buildShareUrl(path);
+    final String shareText = '${anime.displayTitle()} — $shareUrl';
     Clipboard.setData(ClipboardData(text: shareText));
-    _showNotice(
-      AppLocalizations.tp(
-        'share_link_copied_title',
-        {'title': anime.displayTitle()},
-      ),
-    );
+    _shareCopiedTimer?.cancel();
+    if (mounted) {
+      setState(() => _shareCopied = true);
+    }
+    _shareCopiedTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) {
+        setState(() => _shareCopied = false);
+      }
+    });
   }
 
   void _showMobileMoreSheet(BuildContext context, AnimeModel anime) {
@@ -1187,6 +1363,48 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                     Navigator.of(sheetCtx).pop();
                     BookmarkManager.toggleSave(anime);
                   },
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final st in const [
+                        (key: 'watching', labelKey: 'status_watching'),
+                        (key: 'planned', labelKey: 'status_planned'),
+                        (key: 'completed', labelKey: 'status_completed'),
+                        (key: 'dropped', labelKey: 'status_dropped'),
+                      ])
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            BookmarkManager.setWatchStatus(anime, st.key);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: BookmarkManager.getWatchStatus(anime.id) ==
+                                      st.key
+                                  ? const Color(0xFF910029)
+                                  : Colors.white10,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              AppLocalizations.t(st.labelKey),
+                              style: GoogleFonts.montserrat(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
                 ListTile(
                   leading: const Icon(
@@ -1446,10 +1664,21 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                         shape: BoxShape.circle,
                       ),
                       alignment: Alignment.center,
-                      child: const Icon(
-                        Icons.share_outlined,
-                        color: Colors.white,
-                        size: 20,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: _shareCopied
+                            ? const Icon(
+                                Icons.check_rounded,
+                                key: ValueKey('share_ok'),
+                                color: Color(0xFF22C55E),
+                                size: 20,
+                              )
+                            : const Icon(
+                                Icons.share_outlined,
+                                key: ValueKey('share_idle'),
+                                color: Colors.white,
+                                size: 20,
+                              ),
                       ),
                     ),
                   ),
@@ -1480,12 +1709,24 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                 ),
               ),
 
-              // 2. Жоғарғы Hero-бөлім (Орталанған) + Қойындылар (Tabs) + Сезон таңдау
+              // 2. Жоғарғы Hero-бөлім (Орталанған) + Кіріктірілген Плеер (100% ені) + Қойындылар (Tabs)
               SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildMobileCenteredHeroSection(context, anime),
+                    KeyedSubtree(
+                      key: _inlinePlayerSectionKey,
+                      child: _isInlinePlayerOpen
+                          ? Padding(
+                              padding: const EdgeInsets.fromLTRB(0, 18, 0, 8),
+                              child: _buildInlinePlayerWidget(
+                                anime,
+                                isFullscreen: _isPlayerFullscreen,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
                     const SizedBox(height: 18),
                     _buildMobileTabsBar(context),
                     if (_mobileTabIndex == 0 &&
@@ -1541,8 +1782,8 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                 else if (_isLoadingEpisodes)
                   const SliverToBoxAdapter(
                     child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 36),
-                      child: AppLoadingState(compact: true),
+                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                      child: EpisodesPanelSkeleton(compact: true),
                     ),
                   )
                 else if (orderedEpisodes.isEmpty)
@@ -1550,7 +1791,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 110),
                       child: MascotEmptyState(
-                        assetPath: 'assets/images/empty_error.gif',
+                        assetPath: 'assets/images/empty_error.webp',
                         fallbackIcon: Icons.wifi_off_rounded,
                         title: AppLocalizations.t('error_load_data'),
                         actionLabel: AppLocalizations.t('retry'),
@@ -1612,9 +1853,9 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                     imageUrl: backdropUrl,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
-                    memCacheWidth: 1080,
-                    fadeInDuration: const Duration(milliseconds: 280),
-                    filterQuality: FilterQuality.high,
+                    memCacheWidth: 780,
+                    fadeInDuration: const Duration(milliseconds: 200),
+                    filterQuality: FilterQuality.medium,
                     placeholder: (context, url) =>
                         const PosterShimmerPlaceholder(),
                     errorWidget: (context, url, error) => Container(
@@ -1731,9 +1972,9 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
   ) {
     final double ratingVal = _resolvedRating;
     final String displayTitle = anime.displayTitle();
-    final String synopsisText = anime.synopsis.trim().isNotEmpty
-        ? anime.synopsis.trim()
-        : displayTitle;
+    final String? intlSub = anime.internationalSubtitle();
+    final String rawDesc = anime.displayDescription().trim();
+    final String synopsisText = rawDesc.isNotEmpty ? rawDesc : displayTitle;
     final List<String> genreLabels = anime.genres
         .take(3)
         .map((g) => AppLocalizations.displayGenre(g))
@@ -1743,6 +1984,21 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
+        if (intlSub != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
+            child: Text(
+              intlSub,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.lato(
+                color: Colors.white54,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
         const SizedBox(height: 8),
 
         // 2. Орталанған мета-деректер: Жас шектеуі (14+), Озвучка | Субтитр, жанрлар және жұлдызшалы рейтинг (★ 8.7)
@@ -1941,14 +2197,27 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        Icons.share_outlined,
-                        color: Colors.white,
-                        size: 16,
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: _shareCopied
+                            ? const Icon(
+                                Icons.check_rounded,
+                                key: ValueKey('share_btn_ok'),
+                                color: Color(0xFF22C55E),
+                                size: 16,
+                              )
+                            : const Icon(
+                                Icons.share_outlined,
+                                key: ValueKey('share_btn_idle'),
+                                color: Colors.white,
+                                size: 16,
+                              ),
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        AppLocalizations.t('action_share'),
+                        _shareCopied
+                            ? AppLocalizations.t('copied_short')
+                            : AppLocalizations.t('action_share'),
                         style: GoogleFonts.lato(
                           color: Colors.white,
                           fontSize: 13,
@@ -2260,8 +2529,8 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                               imageUrl: episode.thumbnailUrl.trim(),
                               fit: BoxFit.cover,
                               memCacheWidth: 420,
-                              fadeInDuration: const Duration(milliseconds: 220),
-                              filterQuality: FilterQuality.high,
+                              fadeInDuration: const Duration(milliseconds: 200),
+                              filterQuality: FilterQuality.medium,
                               placeholder: (context, url) =>
                                   const PosterShimmerPlaceholder(),
                               errorWidget: (context, url, error) => Container(
@@ -2407,6 +2676,30 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                     ),
                   ),
 
+                  // Қолмен «қаралды (✓)» белгісін қою / алу батырмасы
+                  IconButton(
+                    tooltip: AppLocalizations.t('episode_watched'),
+                    splashRadius: 18,
+                    onPressed: () {
+                      watchHistoryState.toggleEpisodeWatched(
+                        animeId: anime.id,
+                        episodeNumber: episode.number,
+                        title: anime.displayTitle(),
+                        posterUrl: anime.posterUrl,
+                        anime: anime,
+                      );
+                    },
+                    icon: Icon(
+                      isWatched
+                          ? Icons.check_circle_rounded
+                          : Icons.check_circle_outline_rounded,
+                      color: isWatched
+                          ? const Color(0xFF22C55E)
+                          : const Color(0xFF8E8E93),
+                      size: 20,
+                    ),
+                  ),
+
                   // Оң жақ шетінде мәзір иконкасы
                   IconButton(
                     onPressed: () =>
@@ -2433,8 +2726,12 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     if (_isLoadingSimilar && _similarAnimes.isEmpty) {
       return const SliverToBoxAdapter(
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 36),
-          child: AppLoadingState(compact: true),
+          padding: EdgeInsets.symmetric(vertical: 16),
+          child: PosterGridSkeleton(
+            isDesktop: false,
+            shrinkWrap: true,
+            itemCount: 4,
+          ),
         ),
       );
     }
@@ -2471,6 +2768,7 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
               key: ValueKey<String>('mob_sim_${item.id}'),
               anime: item,
               width: double.infinity,
+              posterBorderRadius: 10.0,
               onTap: () {
                 Navigator.of(context).pushReplacement(
                   MaterialPageRoute(
@@ -2650,14 +2948,11 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                               ),
                             ),
                             alignment: Alignment.center,
-                            child: Icon(
-                              isSaved
-                                  ? Icons.bookmark_rounded
-                                  : Icons.bookmark_border_rounded,
-                              color: isSaved
-                                  ? const Color(0xFF910029)
-                                  : Colors.white,
+                            child: AnimatedBookmarkIcon(
+                              isSaved: isSaved,
                               size: 23,
+                              savedColor: const Color(0xFF910029),
+                              unsavedColor: Colors.white,
                             ),
                           ),
                         );
@@ -2723,9 +3018,9 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
                       key: ValueKey<String>(backdropUrl),
                       imageUrl: backdropUrl,
                       fit: BoxFit.cover,
-                      memCacheWidth: 1920,
-                      fadeInDuration: const Duration(milliseconds: 220),
-                      filterQuality: FilterQuality.high,
+                      memCacheWidth: 1280,
+                      fadeInDuration: const Duration(milliseconds: 200),
+                      filterQuality: FilterQuality.medium,
                       alignment: Alignment.topCenter,
                       placeholder: (context, url) =>
                           const PosterShimmerPlaceholder(),
@@ -3010,6 +3305,21 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
         else
           _buildEnjovieFallbackTitle(displayTitle),
 
+        if (anime.internationalSubtitle() != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            anime.internationalSubtitle()!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.lato(
+              color: Colors.white54,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+
         const SizedBox(height: 18),
 
         // Сипаттама: 3–4 жолдық ақшыл-сұр сипаттама
@@ -3257,11 +3567,59 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
     );
   }
 
-  /// 5. Төменгі бөлік (Ұқсас анимелер торы — үлкен экрандар үшін)
-  Widget _buildDesktopSimilarAnimesSection(
+  /// 5. Төменгі бөлік (Басты беттегідей 0px тік бұрышты 2 сырғымалы қатар):
+  ///    1) «Жалғасы және байланысты бөлімдер» (SEQUEL, PREQUEL, SIDE_STORY, MOVIE)
+  ///    2) «Осы жанрдағы ұқсас анимелер»
+  Widget _buildDesktopDiscoveryRows(
     BuildContext context, {
+    required AnimeModel anime,
     required double horizontalPadding,
   }) {
+    final String currentId = anime.id.trim();
+    final List<FranchiseItem> relatedFranchise = _franchiseItems
+        .where((f) => '${f.anilistId}' != currentId)
+        .toList();
+
+    final List<AnimeModel> sequelCards = <AnimeModel>[];
+    final Map<String, String> sequelSubtitles = <String, String>{};
+    for (final f in relatedFranchise) {
+      final model = f.toAnimeModel(fallbackGenres: anime.genres);
+      sequelCards.add(model);
+      final String relLabel;
+      if (f.isMovie) {
+        relLabel = f.year.isNotEmpty
+            ? '${AppLocalizations.t('relation_movie')} • ${f.year}'
+            : AppLocalizations.t('relation_movie');
+      } else if (f.isSideStory) {
+        relLabel = AppLocalizations.t('relation_side_story');
+      } else if (f.seasonNumber > _selectedSeason) {
+        relLabel =
+            '${AppLocalizations.t('relation_sequel')} • ${AppLocalizations.formatEpisodes(f.episodesCount)}';
+      } else if (f.seasonNumber > 0 && f.seasonNumber < _selectedSeason) {
+        relLabel =
+            '${AppLocalizations.t('relation_prequel')} • ${AppLocalizations.formatEpisodes(f.episodesCount)}';
+      } else {
+        relLabel = f.label.isNotEmpty
+            ? f.label
+            : AppLocalizations.formatEpisodes(f.episodesCount);
+      }
+      sequelSubtitles[model.id] = relLabel;
+    }
+
+    void openAnimeItem(AnimeModel item) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => AnimeDetailScreen(
+            anime: item,
+            id: item.id,
+            title: item.displayTitle(),
+            posterUrl: item.posterUrl,
+            rating: item.rating,
+          ),
+        ),
+      );
+    }
+
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -3271,54 +3629,51 @@ class _AnimeDetailScreenState extends State<AnimeDetailScreen> {
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                AppLocalizations.t('similar_anime_title'),
-                style: GoogleFonts.montserrat(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.2,
+              // 1-қатар: Жалғасы және байланысты бөлімдер (болмаса жасырылады)
+              if (sequelCards.isNotEmpty) ...[
+                _DetailHorizontalPosterRow(
+                  title: AppLocalizations.t('sequels_title'),
+                  items: sequelCards,
+                  subtitlesById: sequelSubtitles,
+                  onItemTap: openAnimeItem,
+                  onNotice: _showNotice,
                 ),
-              ),
-              const SizedBox(height: 18),
+                const SizedBox(height: 36),
+              ],
+
+              // 2-қатар: Осы жанрдағы ұқсас анимелер
               if (_isLoadingSimilar && _similarAnimes.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 28),
-                  child: AppLoadingState(compact: true),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      AppLocalizations.t('similar_anime_title'),
+                      style: GoogleFonts.montserrat(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: PosterGridSkeleton(
+                        isDesktop: true,
+                        shrinkWrap: true,
+                        itemCount: 5,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ],
                 )
-              else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _similarAnimes.length,
-                  gridDelegate:
-                      const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 210,
-                    childAspectRatio: 0.64,
-                    crossAxisSpacing: 18,
-                    mainAxisSpacing: 20,
-                  ),
-                  itemBuilder: (context, index) {
-                    final item = _similarAnimes[index];
-                    return _EnjovieSimilarAnimeCard(
-                      anime: item,
-                      onTap: () {
-                        Navigator.of(context).pushReplacement(
-                          MaterialPageRoute(
-                            builder: (_) => AnimeDetailScreen(
-                              anime: item,
-                              id: item.id,
-                              title: item.displayTitle(),
-                              posterUrl: item.posterUrl,
-                              rating: item.rating,
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
+              else if (_similarAnimes.isNotEmpty)
+                _DetailHorizontalPosterRow(
+                  title: AppLocalizations.t('similar_anime_title'),
+                  items: _similarAnimes,
+                  onItemTap: openAnimeItem,
+                  onNotice: _showNotice,
                 ),
             ],
           ),
@@ -3698,9 +4053,9 @@ class _DesktopHoverEpisodeGridCardState
                         CachedNetworkImage(
                           imageUrl: episode.thumbnailUrl.trim(),
                           fit: BoxFit.cover,
-                          memCacheWidth: 520,
-                          fadeInDuration: const Duration(milliseconds: 220),
-                          filterQuality: FilterQuality.high,
+                          memCacheWidth: 420,
+                          fadeInDuration: const Duration(milliseconds: 200),
+                          filterQuality: FilterQuality.medium,
                           placeholder: (context, url) =>
                               const PosterShimmerPlaceholder(),
                           errorWidget: (context, url, error) => Container(
@@ -4019,9 +4374,9 @@ class _EnjovieHeroStillCardState extends State<_EnjovieHeroStillCard> {
                     CachedNetworkImage(
                       imageUrl: still.stillUrl.trim(),
                       fit: BoxFit.cover,
-                      memCacheWidth: 480,
-                      fadeInDuration: const Duration(milliseconds: 220),
-                      filterQuality: FilterQuality.high,
+                      memCacheWidth: 420,
+                      fadeInDuration: const Duration(milliseconds: 200),
+                      filterQuality: FilterQuality.medium,
                       placeholder: (context, url) =>
                           const PosterShimmerPlaceholder(),
                       errorWidget: (context, url, error) => Container(
@@ -4105,142 +4460,125 @@ class _EnjovieHeroStillCardState extends State<_EnjovieHeroStillCard> {
   }
 }
 
-/// Төменгі бөліктегі ұқсас аниме карточкасы (ПК / Ноутбук / Планшет hover эффектісімен)
-class _EnjovieSimilarAnimeCard extends StatefulWidget {
-  const _EnjovieSimilarAnimeCard({
-    required this.anime,
-    required this.onTap,
+/// Басты беттегідей 0px тік бұрышты портреттік постерлерден тұратын
+/// көлденең сырғымалы қатар (сол/оң батырмаларымен).
+class _DetailHorizontalPosterRow extends StatefulWidget {
+  const _DetailHorizontalPosterRow({
+    required this.title,
+    required this.items,
+    required this.onItemTap,
+    required this.onNotice,
+    this.subtitlesById = const {},
   });
 
-  final AnimeModel anime;
-  final VoidCallback onTap;
+  final String title;
+  final List<AnimeModel> items;
+  final ValueChanged<AnimeModel> onItemTap;
+  final ValueChanged<String> onNotice;
+  final Map<String, String> subtitlesById;
 
   @override
-  State<_EnjovieSimilarAnimeCard> createState() =>
-      _EnjovieSimilarAnimeCardState();
+  State<_DetailHorizontalPosterRow> createState() =>
+      _DetailHorizontalPosterRowState();
 }
 
-class _EnjovieSimilarAnimeCardState extends State<_EnjovieSimilarAnimeCard> {
-  bool _isHovered = false;
+class _DetailHorizontalPosterRowState
+    extends State<_DetailHorizontalPosterRow> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    _scrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final item = widget.anime;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: AnimatedScale(
-        scale: _isHovered ? 1.04 : 1.0,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        child: PremiumBounceButton(
-          onTap: widget.onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF141418),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: _isHovered
-                          ? const Color(0xFF910029)
-                          : Colors.white.withValues(alpha: 0.10),
-                      width: _isHovered ? 1.8 : 1.0,
-                    ),
-                    boxShadow: _isHovered
-                        ? [
-                            BoxShadow(
-                              color: const Color(0xFF910029)
-                                  .withValues(alpha: 0.30),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (item.posterUrl.trim().isNotEmpty)
-                        CachedNetworkImage(
-                          imageUrl: item.posterUrl.trim(),
-                          fit: BoxFit.cover,
-                          memCacheWidth: 400,
-                          fadeInDuration: const Duration(milliseconds: 220),
-                          placeholder: (context, url) =>
-                              const PosterShimmerPlaceholder(),
-                          errorWidget: (context, url, error) => Container(
-                            color: const Color(0xFF141418),
-                          ),
-                        )
-                      else
-                        Container(color: const Color(0xFF141418)),
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.78),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.star_rounded,
-                                color: Color(0xFFF5C518),
-                                size: 12,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                item.rating.toStringAsFixed(1),
-                                style: GoogleFonts.lato(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                item.displayTitle(),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.lato(
+                style: GoogleFonts.montserrat(
                   color: Colors.white,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                item.genre,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.lato(
-                  color: const Color(0xFF8E8E93),
-                  fontSize: 12,
-                ),
-              ),
-            ],
+            ),
+            const SizedBox(width: 12),
+            _buildArrowBtn(
+              icon: Icons.chevron_left_rounded,
+              onTap: () => _scrollBy(-620),
+            ),
+            const SizedBox(width: 8),
+            _buildArrowBtn(
+              icon: Icons.chevron_right_rounded,
+              onTap: () => _scrollBy(620),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 342,
+          child: ListView.separated(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: widget.items.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 16),
+            itemBuilder: (context, index) {
+              final item = widget.items[index];
+              return PopularCard(
+                anime: item,
+                width: 185,
+                posterBorderRadius: 10.0,
+                subtitleOverride: widget.subtitlesById[item.id],
+                onTap: () => widget.onItemTap(item),
+                onWatchNow: () => widget.onItemTap(item),
+                onNotice: widget.onNotice,
+              );
+            },
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildArrowBtn({
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: const Color(0xFF141418),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+        ),
+        alignment: Alignment.center,
+        child: Icon(icon, color: Colors.white, size: 20),
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../core/localization/app_localizations.dart';
+import '../core/localization/locale_provider.dart';
 import '../models/anime_model.dart';
 import 'api_service.dart';
 
@@ -275,9 +276,13 @@ class AnimeRepository {
   static Future<HomeFeedData> _executeHomeFeedFetch({
     bool forceRefresh = false,
   }) async {
+    final String lang = localeNotifier.currentLanguage;
     final body = await _getBackendJson(
       '/catalog/home',
-      query: forceRefresh ? const {'refresh': 'true'} : null,
+      query: {
+        'lang': lang,
+        if (forceRefresh) 'refresh': 'true',
+      },
       timeout: const Duration(seconds: 40),
     );
     final payload = body['data'] is Map<String, dynamic>
@@ -683,7 +688,9 @@ class AnimeRepository {
 
     final String safeMedia =
         (mediaType ?? '').trim().toLowerCase() == 'movie' ? 'movie' : '';
-    final String detailKey = '$idStr:${safeMedia.isEmpty ? "tv" : safeMedia}:s$seasonNumber';
+    final String lang = localeNotifier.currentLanguage;
+    final String detailKey =
+        '$idStr:${safeMedia.isEmpty ? "tv" : safeMedia}:s$seasonNumber:$lang';
     if (!forceRefresh) {
       final fullHit = _fullDetailCache[detailKey];
       if (fullHit != null && fullHit.isValid(const Duration(minutes: 15))) {
@@ -696,6 +703,7 @@ class AnimeRepository {
         '/catalog/anime/${Uri.encodeComponent(idStr)}',
         query: {
           'season': '$seasonNumber',
+          'lang': lang,
           if (safeMedia.isNotEmpty) 'mediaType': safeMedia,
         },
       );

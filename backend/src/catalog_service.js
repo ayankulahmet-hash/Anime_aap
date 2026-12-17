@@ -18,14 +18,22 @@ const {
   resolveTmdbIdForAniListItem,
   fetchAniListMetaForTmdb,
 } = require('./anilist_meta_service');
+const {
+  lookupKkTitleOverride,
+  fetchShikimoriRussianText,
+  translateText,
+  getCachedKkDisplay,
+} = require('./translator');
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
-const TMDB_IMG_W780 = 'https://image.tmdb.org/t/p/w780';
+const TMDB_IMG_W342 = 'https://image.tmdb.org/t/p/w342';
+const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_W1280 = 'https://image.tmdb.org/t/p/w1280';
 const TMDB_IMG_ORIGINAL = 'https://image.tmdb.org/t/p/original';
 const ANILIST_GRAPHQL_ENDPOINT = 'https://graphql.anilist.co';
 const CATALOG_CACHE_PATH = path.join(__dirname, '..', 'data', 'catalog_home_cache.json');
-const HOME_CACHE_TTL_MS = 30 * 60 * 1000; // 30 min
-const QUERY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 min
+const HOME_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours RAM + disk TTL
+const QUERY_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour RAM TTL
 
 /**
  * Canonical AniList Genre Mapper (kk / ru / en -> official AniList English genre).
@@ -465,8 +473,11 @@ async function fetchVerifiedJapaneseTmdbBasic(tmdbId, mediaType = 'tv') {
     return null;
   }
 
-  // Primary backdrop_path; if null (rare on some anime movies/OVAs), check /images for textless 4K or fall back to original poster_path
+  // Primary backdrop_path in fast w1280 (original kept separately as backdropOriginalUrl, never loaded by default)
   let resolvedBackdropUrl = backdropPath.startsWith('/')
+    ? ensureTmdbUrl(`${TMDB_IMG_W1280}${backdropPath}`)
+    : '';
+  let resolvedBackdropOriginalUrl = backdropPath.startsWith('/')
     ? ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${backdropPath}`)
     : '';
   if (!resolvedBackdropUrl) {
@@ -475,20 +486,24 @@ async function fetchVerifiedJapaneseTmdbBasic(tmdbId, mediaType = 'tv') {
     }, 4500, 0);
     const bgs = Array.isArray(imgData?.backdrops) ? imgData.backdrops : [];
     const bestBg =
-      bgs.find((b) => (b.iso_639_1 === null || b.iso_639_1 === '') && Number(b.width || 0) >= 1920) ||
+      bgs.find((b) => (b.iso_639_1 === null || b.iso_639_1 === '') && Number(b.width || 0) >= 1280) ||
       bgs[0];
     if (bestBg?.file_path) {
-      resolvedBackdropUrl = ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${bestBg.file_path}`);
+      resolvedBackdropUrl = ensureTmdbUrl(`${TMDB_IMG_W1280}${bestBg.file_path}`);
+      resolvedBackdropOriginalUrl = ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${bestBg.file_path}`);
     } else {
-      resolvedBackdropUrl = ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${posterPath}`);
+      resolvedBackdropUrl = ensureTmdbUrl(`${TMDB_IMG_W1280}${posterPath}`);
+      resolvedBackdropOriginalUrl = ensureTmdbUrl(`${TMDB_IMG_ORIGINAL}${posterPath}`);
     }
   }
 
   const out = {
     tmdbId: Number(ref.id),
     mediaType: mType,
-    posterUrl: ensureTmdbUrl(`${TMDB_IMG_W780}${posterPath}`),
+    posterUrl: ensureTmdbUrl(`${TMDB_IMG_W500}${posterPath}`),
+    posterThumbUrl: ensureTmdbUrl(`${TMDB_IMG_W342}${posterPath}`),
     backdropUrl: resolvedBackdropUrl,
+    backdropOriginalUrl: resolvedBackdropOriginalUrl,
     titleEn: String(enData?.name || enData?.title || ruData?.name || ruData?.title || '').trim(),
     titleRu: String(ruData?.name || ruData?.title || enData?.name || enData?.title || '').trim(),
     originalTitle: String(ref.original_name || ref.original_title || '').trim(),
@@ -811,6 +826,30 @@ async function collectUniqueAniListAnimes({
   return collected;
 }
 
+function optimizeTmdbUrlSize(url, size) {
+  const s = String(url || '').trim();
+  if (!s.startsWith('https://image.tmdb.org/t/p/')) return s;
+  return s.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `https://image.tmdb.org/t/p/${size}/`);
+}
+
+function normalizeCatalogItemImageSizes(item) {
+  if (!item || typeof item !== 'object') return item;
+  const posterUrl = optimizeTmdbUrlSize(item.posterUrl, 'w500');
+  const posterThumbUrl = optimizeTmdbUrlSize(item.posterThumbUrl || item.posterUrl, 'w342');
+  const backdropUrl = optimizeTmdbUrlSize(item.backdropUrl || item.coverUrl, 'w1280');
+  const logoUrl = String(item.logoUrl || '').startsWith('https://image.tmdb.org/t/p/')
+    ? optimizeTmdbUrlSize(item.logoUrl, 'w500')
+    : item.logoUrl;
+  return {
+    ...item,
+    posterUrl,
+    posterThumbUrl,
+    backdropUrl,
+    coverUrl: backdropUrl,
+    ...(logoUrl ? { logoUrl } : {}),
+  };
+}
+
 function readDiskHomeCache() {
   try {
     if (!fs.existsSync(CATALOG_CACHE_PATH)) return null;
@@ -824,7 +863,14 @@ function readDiskHomeCache() {
       parsed.hero.length >= 4 &&
       Array.isArray(parsed.rows)
     ) {
-      return parsed;
+      return {
+        ...parsed,
+        hero: parsed.hero.map(normalizeCatalogItemImageSizes),
+        rows: parsed.rows.map((r) => ({
+          ...r,
+          items: Array.isArray(r.items) ? r.items.map(normalizeCatalogItemImageSizes) : [],
+        })),
+      };
     }
   } catch (_) {}
   return null;
@@ -846,9 +892,149 @@ async function writeDiskHomeCache(payload) {
  * - Transparent PNG Logos: 100% Fanart.tv (hdtvlogo / clearlogo)
  * - Global Set<int> shownTmdbIds: ZERO cross-row duplicate animes!
  */
-async function getHomeCatalog({ forceRefresh = false } = {}) {
+function hasCyrillicText(str) {
+  return /[а-яёА-ЯЁәғқңөұүһіӘҒҚҢӨҰҮҺІ]/.test(String(str || ''));
+}
+
+function attachNonBlockingDisplayFields(item, lang = 'kk') {
+  if (!item || typeof item !== 'object') return item;
+  const safeLang = String(lang || 'kk').trim().toLowerCase();
+  const titleEn = String(item.englishTitle || item.titleEn || item.title || '').trim();
+  const titleRomaji = String(item.romajiTitle || item.titleRomaji || titleEn).trim();
+  const titleRu = String(item.titleRu || '').trim();
+  const descEn = String(item.synopsis || '').trim();
+  const descRu = String(item.descriptionRu || item.overviewRu || '').trim();
+
+  const titleKk =
+    String(item.titleKk || '').trim() ||
+    lookupKkTitleOverride(titleEn, titleRomaji, titleRu) ||
+    getCachedKkDisplay(titleRu || titleEn, { isTitle: true }) ||
+    '';
+  const descKk =
+    String(item.descriptionKk || '').trim() ||
+    getCachedKkDisplay(descRu || descEn) ||
+    '';
+
+  const displayTitle =
+    safeLang === 'en'
+      ? titleEn || titleRomaji
+      : safeLang === 'ru'
+        ? titleRu || titleEn || titleRomaji
+        : titleKk || titleRu || titleEn || titleRomaji;
+
+  const displayDescription =
+    safeLang === 'en'
+      ? descEn || descRu
+      : safeLang === 'ru'
+        ? descRu || descEn
+        : descKk || descRu || descEn;
+
+  return {
+    ...item,
+    titleRu: titleRu || titleEn,
+    ...(titleKk ? { titleKk } : {}),
+    ...(descRu ? { descriptionRu: descRu } : {}),
+    ...(descKk ? { descriptionKk: descKk } : {}),
+    displayTitle,
+    displayDescription,
+  };
+}
+
+async function resolveDetailLocalization({
+  lang = 'kk',
+  englishTitle = '',
+  romajiTitle = '',
+  tmdbTitleRu = '',
+  tmdbOverviewRu = '',
+  englishSynopsis = '',
+  malId = null,
+}) {
+  const safeLang = String(lang || 'kk').trim().toLowerCase();
+  let titleRu = String(tmdbTitleRu || '').trim();
+  let descriptionRu = String(tmdbOverviewRu || '').trim();
+
+  // If TMDB lacked Russian title or overview, fetch ONLY text from Shikimori (3s timeout, RAM cached)
+  if ((!titleRu || !hasCyrillicText(titleRu) || !descriptionRu || !hasCyrillicText(descriptionRu)) && malId) {
+    const shiki = await fetchShikimoriRussianText(malId).catch(() => ({
+      titleRu: '',
+      descriptionRu: '',
+    }));
+    if ((!titleRu || !hasCyrillicText(titleRu)) && shiki.titleRu) {
+      titleRu = shiki.titleRu;
+    }
+    if ((!descriptionRu || !hasCyrillicText(descriptionRu)) && shiki.descriptionRu) {
+      descriptionRu = shiki.descriptionRu;
+    }
+  }
+
+  const baseEnTitle = String(englishTitle || romajiTitle || '').trim();
+  const baseEnDesc = String(englishSynopsis || '').trim();
+  if (!titleRu) titleRu = baseEnTitle;
+  if (!descriptionRu) descriptionRu = baseEnDesc;
+
+  let titleKk =
+    lookupKkTitleOverride(englishTitle, romajiTitle, titleRu) ||
+    getCachedKkDisplay(titleRu || baseEnTitle, { isTitle: true }) ||
+    '';
+  let descriptionKk = getCachedKkDisplay(descriptionRu || baseEnDesc) || '';
+
+  if (safeLang === 'kk') {
+    const [resolvedTitleKk, resolvedDescKk] = await Promise.all([
+      titleKk
+        ? Promise.resolve(titleKk)
+        : translateText(titleRu || baseEnTitle, {
+            sourceLang: hasCyrillicText(titleRu) ? 'ru' : 'en',
+            targetLang: 'kk',
+            isTitle: true,
+          }),
+      descriptionKk
+        ? Promise.resolve(descriptionKk)
+        : translateText(descriptionRu || baseEnDesc, {
+            sourceLang: hasCyrillicText(descriptionRu) ? 'ru' : 'en',
+            targetLang: 'kk',
+            isTitle: false,
+          }),
+    ]);
+    titleKk = resolvedTitleKk || titleRu;
+    descriptionKk = resolvedDescKk || descriptionRu;
+  }
+
+  const displayTitle =
+    safeLang === 'en'
+      ? baseEnTitle
+      : safeLang === 'ru'
+        ? titleRu || baseEnTitle
+        : titleKk || titleRu || baseEnTitle;
+
+  const displayDescription =
+    safeLang === 'en'
+      ? baseEnDesc || descriptionRu
+      : safeLang === 'ru'
+        ? descriptionRu || baseEnDesc
+        : descriptionKk || descriptionRu || baseEnDesc;
+
+  return {
+    titleRu,
+    titleKk,
+    descriptionRu,
+    descriptionKk,
+    displayTitle,
+    displayDescription,
+  };
+}
+
+async function getHomeCatalog({ forceRefresh = false, lang = 'kk' } = {}) {
+  const applyLang = (payload) => ({
+    ...payload,
+    hero: (payload.hero || []).map((it) => attachNonBlockingDisplayFields(it, lang)),
+    rows: (payload.rows || []).map((r) => ({
+      ...r,
+      items: (r.items || []).map((it) => attachNonBlockingDisplayFields(it, lang)),
+    })),
+  });
+
   if (!forceRefresh && homeFeedMemoryCache && Date.now() < homeFeedMemoryCache.expiresAt) {
-    return homeFeedMemoryCache.data;
+    return applyLang(homeFeedMemoryCache.data);
   }
 
   if (!forceRefresh) {
@@ -858,7 +1044,7 @@ async function getHomeCatalog({ forceRefresh = false } = {}) {
         data: diskHit,
         expiresAt: Date.now() + HOME_CACHE_TTL_MS,
       };
-      return diskHit;
+      return applyLang(diskHit);
     }
   }
 
@@ -1490,6 +1676,15 @@ async function getAnimeCatalogDetail({
         const activeFranchiseEntry = franchiseItems.find(
           (f) => f.anilistId === alMedia.anilistId,
         );
+        const loc = await resolveDetailLocalization({
+          lang,
+          englishTitle: alMedia.titleEnglish || displayTitle,
+          romajiTitle: alMedia.titleRomaji || displayTitle,
+          tmdbTitleRu: artwork.titleRu || '',
+          tmdbOverviewRu: artwork.overviewRu || artwork.seasonOverview || '',
+          englishSynopsis: alMedia.description || artwork.overviewEn || displayTitle,
+          malId: alMedia.idMal || null,
+        });
 
         return {
           id: String(alMedia.anilistId),
@@ -1498,13 +1693,19 @@ async function getAnimeCatalogDetail({
           tmdbId: bridge.tmdbId,
           tvdbId: artwork.tvdbId,
           mediaType: targetMediaType,
-          // Role 1: AniList metadata (NEVER overwritten by TMDB!)
+          // Role 1: AniList metadata (NEVER overwritten!)
           title: displayTitle,
           englishTitle: alMedia.titleEnglish || displayTitle,
           romajiTitle: alMedia.titleRomaji || displayTitle,
           titleEn: alMedia.titleEnglish || displayTitle,
           titleRomaji: alMedia.titleRomaji || displayTitle,
-          titleRu: displayTitle,
+          // Display-only localized fields (ru / kk)
+          titleRu: loc.titleRu,
+          ...(loc.titleKk ? { titleKk: loc.titleKk } : {}),
+          descriptionRu: loc.descriptionRu,
+          ...(loc.descriptionKk ? { descriptionKk: loc.descriptionKk } : {}),
+          displayTitle: loc.displayTitle,
+          displayDescription: loc.displayDescription,
           rating,
           anilistRating: alMedia.rating || null,
           year: alMedia.seasonYear || '',
@@ -1549,6 +1750,15 @@ async function getAnimeCatalogDetail({
         runtime: alMedia.duration || 24,
         voteAverage: alMedia.rating || 7.5,
       }));
+      const loc = await resolveDetailLocalization({
+        lang,
+        englishTitle: alMedia.titleEnglish || displayTitle,
+        romajiTitle: alMedia.titleRomaji || displayTitle,
+        tmdbTitleRu: '',
+        tmdbOverviewRu: '',
+        englishSynopsis: alMedia.description || displayTitle,
+        malId: alMedia.idMal || null,
+      });
       return {
         id: String(alMedia.anilistId),
         anilistId: alMedia.anilistId,
@@ -1561,7 +1771,12 @@ async function getAnimeCatalogDetail({
         romajiTitle: alMedia.titleRomaji || displayTitle,
         titleEn: alMedia.titleEnglish || displayTitle,
         titleRomaji: alMedia.titleRomaji || displayTitle,
-        titleRu: displayTitle,
+        titleRu: loc.titleRu,
+        ...(loc.titleKk ? { titleKk: loc.titleKk } : {}),
+        descriptionRu: loc.descriptionRu,
+        ...(loc.descriptionKk ? { descriptionKk: loc.descriptionKk } : {}),
+        displayTitle: loc.displayTitle,
+        displayDescription: loc.displayDescription,
         rating: alMedia.rating || 7.5,
         anilistRating: alMedia.rating || null,
         year: alMedia.seasonYear || '',
@@ -1624,13 +1839,15 @@ async function getAnimeCatalogDetail({
         ? artwork.rating
         : 8.0;
 
-  const safeLang = String(lang || 'kk').trim().toLowerCase();
-  const localizedSynopsis =
-    safeLang === 'en'
-      ? meta?.overviewEn || alMeta?.description || artwork.seasonOverview || meta?.overviewRu || titleFinal
-      : safeLang === 'ru'
-        ? meta?.overviewRu || artwork.seasonOverview || meta?.overviewEn || alMeta?.description || titleFinal
-        : meta?.overviewRu || artwork.seasonOverview || alMeta?.description || meta?.overviewEn || titleFinal;
+  const loc = await resolveDetailLocalization({
+    lang,
+    englishTitle: alMeta?.titleEnglish || titleFinal,
+    romajiTitle: alMeta?.titleRomaji || meta?.originalTitle || titleFinal,
+    tmdbTitleRu: meta?.titleRu || '',
+    tmdbOverviewRu: meta?.overviewRu || artwork.seasonOverview || '',
+    englishSynopsis: alMeta?.description || meta?.overviewEn || titleFinal,
+    malId: alMeta?.idMal || null,
+  });
 
   return {
     id: String(alMeta?.anilistId || artwork.tmdbId),
@@ -1644,7 +1861,12 @@ async function getAnimeCatalogDetail({
     romajiTitle: alMeta?.titleRomaji || meta?.originalTitle || titleFinal,
     titleEn: alMeta?.titleEnglish || titleFinal,
     titleRomaji: alMeta?.titleRomaji || meta?.originalTitle || titleFinal,
-    titleRu: meta?.titleRu || titleFinal,
+    titleRu: loc.titleRu,
+    ...(loc.titleKk ? { titleKk: loc.titleKk } : {}),
+    descriptionRu: loc.descriptionRu,
+    ...(loc.descriptionKk ? { descriptionKk: loc.descriptionKk } : {}),
+    displayTitle: loc.displayTitle,
+    displayDescription: loc.displayDescription,
     posterUrl: alMeta?.posterUrl || artwork.posterUrl,
     coverUrl: artwork.backdropUrl || alMeta?.bannerImage || '',
     backdropUrl: artwork.backdropUrl || alMeta?.bannerImage || '',
@@ -1652,7 +1874,7 @@ async function getAnimeCatalogDetail({
     rating,
     anilistRating: alMeta?.rating || null,
     year: alMeta?.seasonYear || String(meta?.firstAirDate || '').slice(0, 4),
-    synopsis: localizedSynopsis,
+    synopsis: alMeta?.description || meta?.overviewEn || titleFinal,
     episodes: String(alMeta?.episodes || artwork.episodeCount || 1),
     computedEpisodes: alMeta?.episodes || artwork.episodeCount || 1,
     seasonNumber: artwork.seasonNumber,

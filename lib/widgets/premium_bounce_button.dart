@@ -1,20 +1,25 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
-/// Премиум жұмсақ серпіліс (soft-bounce) және тактильді діріл (haptic feedback)
-/// беретін интерактивті орауыш виджет (`scale: 0.96`, `Curves.easeOutBack` + `HapticFeedback.lightImpact`).
+/// Премиум жұмсақ серпіліс (soft-bounce) және мобильді тактильді діріл
+/// (`scale: 0.97`, `Curves.easeOutCubic` + mobile `HapticFeedback.lightImpact`).
 class PremiumBounceButton extends StatefulWidget {
   const PremiumBounceButton({
     super.key,
     required this.child,
     required this.onTap,
     this.enabled = true,
+    this.pressedScale = 0.97,
+    this.enableHaptic = true,
   });
 
   final Widget child;
   final VoidCallback onTap;
   final bool enabled;
+  final double pressedScale;
+  final bool enableHaptic;
 
   @override
   State<PremiumBounceButton> createState() => _PremiumBounceButtonState();
@@ -22,6 +27,11 @@ class PremiumBounceButton extends StatefulWidget {
 
 class _PremiumBounceButtonState extends State<PremiumBounceButton> {
   bool _isPressed = false;
+
+  void _triggerHaptic() {
+    if (!widget.enableHaptic || kIsWeb) return;
+    HapticFeedback.lightImpact();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,37 +42,40 @@ class _PremiumBounceButtonState extends State<PremiumBounceButton> {
       );
     }
 
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) {
-        HapticFeedback.lightImpact();
-        setState(() => _isPressed = true);
-      },
-      onTapUp: (_) {
-        setState(() => _isPressed = false);
-        widget.onTap();
-      },
-      onTapCancel: () {
-        setState(() => _isPressed = false);
-      },
-      child: AnimatedScale(
-        scale: _isPressed && !reduceMotion ? 0.96 : 1.0,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutBack,
-        child: AnimatedOpacity(
-          opacity: _isPressed && reduceMotion ? 0.85 : 1.0,
-          duration: const Duration(milliseconds: 150),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) {
+          _triggerHaptic();
+          if (!_isPressed) setState(() => _isPressed = true);
+        },
+        onTapUp: (_) {
+          if (_isPressed) setState(() => _isPressed = false);
+          widget.onTap();
+        },
+        onTapCancel: () {
+          if (_isPressed) setState(() => _isPressed = false);
+        },
+        child: AnimatedScale(
+          scale: _isPressed && !reduceMotion ? widget.pressedScale : 1.0,
+          duration: const Duration(milliseconds: 140),
           curve: Curves.easeOutCubic,
-          child: widget.child,
+          child: AnimatedOpacity(
+            opacity: _isPressed && reduceMotion ? 0.85 : 1.0,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOutCubic,
+            child: widget.child,
+          ),
         ),
       ),
     );
   }
 }
 
-/// Экрандар ашылғанда карточкалар мен тізімдерді 250ms ішінде
+/// Экрандар ашылғанда карточкалар мен тізімдерді 220ms ішінде
 /// жұмсақ сырғытып (`fade + slideY`) шығаратын анимация орауышы.
 class PremiumEntrance extends StatelessWidget {
   const PremiumEntrance({
@@ -76,20 +89,22 @@ class PremiumEntrance extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (reduceMotion) {
       return child;
     }
 
-    return child
-        .animate(delay: delay)
-        .fadeIn(duration: 250.ms, curve: Curves.easeOutCubic)
-        .slideY(
-          begin: 0.04,
-          end: 0,
-          duration: 250.ms,
-          curve: Curves.easeOutCubic,
-        );
+    return RepaintBoundary(
+      child: child
+          .animate(delay: delay)
+          .fadeIn(duration: 220.ms, curve: Curves.easeOutCubic)
+          .slideY(
+            begin: 0.03,
+            end: 0,
+            duration: 220.ms,
+            curve: Curves.easeOutCubic,
+          ),
+    );
   }
 }
 

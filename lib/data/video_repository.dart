@@ -233,10 +233,12 @@ class KodikStudioOption {
 class EpisodeStreamsBundle {
   final List<DubTrackOption> tracks;
   final List<KodikStudioOption> kodikStudios;
+  final bool hasMoreSources;
 
   const EpisodeStreamsBundle({
     this.tracks = const [],
     this.kodikStudios = const [],
+    this.hasMoreSources = false,
   });
 
   bool get hasAnySource => tracks.isNotEmpty || kodikStudios.isNotEmpty;
@@ -2789,7 +2791,11 @@ class VideoRepository {
     }
 
     final String rawId = (raw['id'] ?? '').toString().trim().toLowerCase();
-    final String? normId = AudioSourceRegistry.getById(rawId)?.id;
+    final bool keepDistinctId = rawId.startsWith('sovetromantica') ||
+        rawId.startsWith('anify') ||
+        rawId.startsWith('miruro');
+    final String? normId =
+        keepDistinctId ? null : AudioSourceRegistry.getById(rawId)?.id;
     final String finalId = normId ?? (rawId.isNotEmpty ? rawId : 'custom');
 
     String label;
@@ -2805,6 +2811,16 @@ class VideoRepository {
       label = 'AnimeVost';
       lang = 'ru';
       kind = 'dub';
+      flagEmoji = '🇷🇺';
+    } else if (finalId == 'sovetromantica_dub') {
+      label = 'SovetRomantica';
+      lang = 'ru';
+      kind = 'dub';
+      flagEmoji = '🇷🇺';
+    } else if (finalId == 'sovetromantica_sub') {
+      label = 'SovetRomantica (RU Sub)';
+      lang = 'ru';
+      kind = 'sub';
       flagEmoji = '🇷🇺';
     } else if (finalId == 'original_sub') {
       label = AppLocalizations.t('audio_opt_japanese_original');
@@ -2852,6 +2868,8 @@ class VideoRepository {
     Anime anime,
     int episode, {
     bool includeKodik = false,
+    bool fast = false,
+    bool extra = false,
     VideoSearchToken? cancelToken,
   }) async {
     final String cleanId = anime.id.trim();
@@ -2869,6 +2887,8 @@ class VideoRepository {
       format: anime.format,
       totalEpisodes: anime.computedEpisodes > 0 ? anime.computedEpisodes : null,
       includeKodik: includeKodik,
+      fast: fast,
+      extra: extra,
     );
 
     if (cancelToken != null && cancelToken.isCancelled) {
@@ -2905,6 +2925,7 @@ class VideoRepository {
     return EpisodeStreamsBundle(
       tracks: tracks,
       kodikStudios: kodikStudios,
+      hasMoreSources: response['hasMoreSources'] == true,
     );
   }
 

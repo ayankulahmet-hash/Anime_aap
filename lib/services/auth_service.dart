@@ -8,6 +8,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/localization/locale_provider.dart';
 import '../data/api_service.dart';
+import '../data/bookmark_state.dart';
+import '../data/watch_history_state.dart';
 
 /// ═══════════════════════════════════════════════════════════════════════════
 /// AUTH SERVICE ARCHITECTURE (PERSISTENT SESSION ACROSS WEB & NATIVE)
@@ -24,6 +26,12 @@ class AuthUser {
     this.favoriteGenres = const <String>[],
     this.kodikEnabled = false,
     this.role = 'user',
+    this.plan = 'free',
+    this.planExpiresAt,
+    this.planAutoRenew = false,
+    this.aiDailyLimit = 5,
+    this.aiRemainingToday = 5,
+    this.aiUnlimited = false,
     this.isLoggedIn = true,
   });
 
@@ -35,9 +43,17 @@ class AuthUser {
   final List<String> favoriteGenres;
   final bool kodikEnabled;
   final String role;
+  final String plan;
+  final String? planExpiresAt;
+  final bool planAutoRenew;
+  final int aiDailyLimit;
+  final int aiRemainingToday;
+  final bool aiUnlimited;
   final bool isLoggedIn;
 
   String get name => username;
+
+  bool get isPaidPlan => plan == 'plus' || plan == 'pro';
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
@@ -49,6 +65,12 @@ class AuthUser {
         'favoriteGenres': favoriteGenres,
         'kodikEnabled': kodikEnabled,
         'role': role,
+        'plan': plan,
+        if (planExpiresAt != null) 'planExpiresAt': planExpiresAt,
+        'planAutoRenew': planAutoRenew,
+        'aiDailyLimit': aiDailyLimit,
+        'aiRemainingToday': aiRemainingToday,
+        'aiUnlimited': aiUnlimited,
         'isLoggedIn': isLoggedIn,
       };
 
@@ -117,6 +139,27 @@ class AuthUser {
       fallback: false,
     );
     final String role = (json['role'] ?? 'user').toString().trim();
+    final String rawPlan =
+        (json['plan'] ?? 'free').toString().trim().toLowerCase();
+    final String plan =
+        (rawPlan == 'plus' || rawPlan == 'pro') ? rawPlan : 'free';
+    final String? planExpiresAt =
+        (json['planExpiresAt'] ?? json['plan_expires_at'])?.toString().trim();
+    final bool planAutoRenew = _parseBool(
+      json['planAutoRenew'] ?? json['plan_auto_renew'],
+      fallback: false,
+    );
+    final int defaultLimit = plan == 'pro' ? 100 : (plan == 'plus' ? 30 : 5);
+    final int aiDailyLimit = (json['aiDailyLimit'] is num)
+        ? (json['aiDailyLimit'] as num).toInt()
+        : defaultLimit;
+    final int aiRemainingToday = (json['aiRemainingToday'] is num)
+        ? (json['aiRemainingToday'] as num).toInt()
+        : aiDailyLimit;
+    final bool aiUnlimited = _parseBool(
+      json['aiUnlimited'] ?? json['ai_unlimited'],
+      fallback: false,
+    );
 
     return AuthUser(
       id: (json['id'] ?? '').toString().trim(),
@@ -127,6 +170,13 @@ class AuthUser {
       favoriteGenres: List<String>.unmodifiable(genres),
       kodikEnabled: kodik,
       role: role.isNotEmpty ? role : 'user',
+      plan: plan,
+      planExpiresAt:
+          (planExpiresAt != null && planExpiresAt.isNotEmpty) ? planExpiresAt : null,
+      planAutoRenew: planAutoRenew,
+      aiDailyLimit: aiDailyLimit,
+      aiRemainingToday: aiRemainingToday,
+      aiUnlimited: aiUnlimited,
       isLoggedIn: _parseBool(json['isLoggedIn'], fallback: true),
     );
   }
@@ -140,6 +190,12 @@ class AuthUser {
     List<String>? favoriteGenres,
     bool? kodikEnabled,
     String? role,
+    String? plan,
+    String? planExpiresAt,
+    bool? planAutoRenew,
+    int? aiDailyLimit,
+    int? aiRemainingToday,
+    bool? aiUnlimited,
     bool? isLoggedIn,
   }) {
     return AuthUser(
@@ -151,6 +207,12 @@ class AuthUser {
       favoriteGenres: favoriteGenres ?? this.favoriteGenres,
       kodikEnabled: kodikEnabled ?? this.kodikEnabled,
       role: role ?? this.role,
+      plan: plan ?? this.plan,
+      planExpiresAt: planExpiresAt ?? this.planExpiresAt,
+      planAutoRenew: planAutoRenew ?? this.planAutoRenew,
+      aiDailyLimit: aiDailyLimit ?? this.aiDailyLimit,
+      aiRemainingToday: aiRemainingToday ?? this.aiRemainingToday,
+      aiUnlimited: aiUnlimited ?? this.aiUnlimited,
       isLoggedIn: isLoggedIn ?? this.isLoggedIn,
     );
   }
@@ -254,6 +316,9 @@ abstract class AuthService {
   /// Syncs the selected UI language (`kk` / `ru` / `en`) to the server profile when signed in.
   Future<void> syncLanguagePreference(String langCode);
 
+  /// Updates active user plan & AI quota fields from a verified server response.
+  Future<void> applyServerUserProfile(Map<String, dynamic> serverUser);
+
   /// Signs out of current account and clears `saved_user_session`.
   Future<void> logout();
 
@@ -268,6 +333,7 @@ class LocalAuthService implements AuthService {
 
   /// Primary persistent session keys (stored in browser localStorage on Web, file on Native).
   static const String savedUserSessionKey = 'saved_user_session';
+  static const String savedAuthTokenKey = 'saved_auth_token';
   static const String isLoggedInKey = 'is_logged_in';
 
   /// Legacy compatibility keys.
@@ -294,8 +360,21 @@ class LocalAuthService implements AuthService {
   ValueListenable<String> get avatarUrlNotifier => _avatarUrlNotifier;
 
   Future<void> _persistSession(SharedPreferences prefs, AuthUser user) async {
+    final String prevEmail = ApiService.activeUserEmail.trim().toLowerCase();
+    final String nextEmail = user.email.trim().toLowerCase();
+    final bool accountSwitched = prevEmail != nextEmail;
+
+    if (accountSwitched) {
+      // Жаңа аккаунт кіргенде ескі аккаунттың дерегі араласып кетпес үшін жадты лезде тазалаймыз
+      BookmarkManager.clearMemoryOnly();
+      watchHistoryState.clearMemoryOnly();
+    }
+
     await prefs.setString(savedUserSessionKey, jsonEncode(user.toJson()));
     await prefs.setBool(isLoggedInKey, true);
+    if (ApiService.authToken.isNotEmpty) {
+      await prefs.setString(savedAuthTokenKey, ApiService.authToken);
+    }
     await prefs.setString(_kUsernameKey, user.username);
     await prefs.setString(_kEmailKey, user.email);
     if (user.avatarUrl.isNotEmpty) {
@@ -307,6 +386,11 @@ class LocalAuthService implements AuthService {
     ApiService.setUserEmail(user.email);
     _avatarUrlNotifier.value = user.avatarUrl;
     _currentUserNotifier.value = user;
+
+    if (accountSwitched && nextEmail.isNotEmpty) {
+      unawaited(BookmarkManager.loadBookmarks());
+      unawaited(watchHistoryState.loadHistory());
+    }
   }
 
   @override
@@ -355,9 +439,13 @@ class LocalAuthService implements AuthService {
 
       if (restoredUser != null &&
           (persistedLoggedIn || rawSession != null)) {
+        final String savedToken =
+            (prefs.getString(savedAuthTokenKey) ?? '').trim();
+        ApiService.setAuthToken(savedToken);
         ApiService.setSessionIdentity(
           email: restoredUser.email,
           id: restoredUser.id,
+          token: savedToken,
         );
         ApiService.setUserEmail(restoredUser.email);
         _avatarUrlNotifier.value = restoredUser.avatarUrl;
@@ -370,7 +458,8 @@ class LocalAuthService implements AuthService {
         final String savedAvatar =
             (prefs.getString(_kAvatarUrlKey) ?? '').trim();
         _avatarUrlNotifier.value = savedAvatar;
-        ApiService.setSessionIdentity(email: null, id: null);
+        ApiService.setSessionIdentity(email: null, id: null, token: '');
+        ApiService.setAuthToken(null);
         ApiService.setUserEmail(null);
         _currentUserNotifier.value = null;
       }
@@ -627,13 +716,39 @@ class LocalAuthService implements AuthService {
   }
 
   @override
+  Future<void> applyServerUserProfile(Map<String, dynamic> serverUser) async {
+    final existing = _currentUserNotifier.value;
+    if (existing == null) return;
+    final parsed = AuthUser.fromJson(serverUser);
+    final updated = existing.copyWith(
+      id: parsed.id.isNotEmpty ? parsed.id : existing.id,
+      username: parsed.username.isNotEmpty ? parsed.username : existing.username,
+      avatarUrl: parsed.avatarUrl.isNotEmpty ? parsed.avatarUrl : existing.avatarUrl,
+      role: parsed.role.isNotEmpty ? parsed.role : existing.role,
+      plan: parsed.plan,
+      planExpiresAt: parsed.planExpiresAt,
+      planAutoRenew: parsed.planAutoRenew,
+      aiDailyLimit: parsed.aiDailyLimit,
+      aiRemainingToday: parsed.aiRemainingToday,
+      aiUnlimited: parsed.aiUnlimited,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await _persistSession(prefs, updated);
+  }
+
+  @override
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(savedUserSessionKey);
+    await prefs.remove(savedAuthTokenKey);
     await prefs.setBool(isLoggedInKey, false);
     await prefs.setBool(_kIsLoggedInKey, false);
-    ApiService.setSessionIdentity(email: null, id: null);
+    ApiService.setSessionIdentity(email: null, id: null, token: '');
+    ApiService.setAuthToken(null);
     ApiService.setUserEmail(null);
+    BookmarkManager.clearMemoryOnly();
+    watchHistoryState.clearMemoryOnly();
+    _avatarUrlNotifier.value = '';
     _currentUserNotifier.value = null;
   }
 
@@ -641,6 +756,7 @@ class LocalAuthService implements AuthService {
   Future<void> deleteProfile() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(savedUserSessionKey);
+    await prefs.remove(savedAuthTokenKey);
     await prefs.remove(isLoggedInKey);
     await prefs.remove(_kUsernameKey);
     await prefs.remove(_kEmailKey);
@@ -654,6 +770,8 @@ class LocalAuthService implements AuthService {
 
     ApiService.setSessionIdentity(email: null, id: null);
     ApiService.setUserEmail(null);
+    BookmarkManager.clearMemoryOnly();
+    watchHistoryState.clearMemoryOnly();
     _avatarUrlNotifier.value = '';
     _currentUserNotifier.value = null;
   }

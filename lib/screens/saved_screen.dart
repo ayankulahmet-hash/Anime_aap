@@ -11,6 +11,7 @@ import '../data/watch_history_state.dart';
 import '../utils/platform_layout.dart';
 import '../widgets/mascot_empty_state.dart';
 import '../widgets/mobile_anime_action_sheet.dart';
+import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
 import 'anime_detail_screen.dart';
@@ -56,6 +57,7 @@ class _SavedScreenState extends State<SavedScreen> {
   _SavedWideTab _activeTab = _SavedWideTab.saved;
   _SavedSortMode _sortMode = _SavedSortMode.recent;
   _SavedFormatFilter _formatFilter = _SavedFormatFilter.all;
+  String _watchStatusFilter = 'all';
 
   @override
   void initState() {
@@ -86,7 +88,8 @@ class _SavedScreenState extends State<SavedScreen> {
     final int? req = SavedScreen.requestedWideTabNotifier.value;
     if (req == null) return;
     SavedScreen.requestedWideTabNotifier.value = null;
-    final next = _SavedWideTab.values[req.clamp(0, _SavedWideTab.values.length - 1)];
+    final next =
+        _SavedWideTab.values[req.clamp(0, _SavedWideTab.values.length - 1)];
     if (_activeTab != next && mounted) {
       setState(() => _activeTab = next);
     }
@@ -117,6 +120,52 @@ class _SavedScreenState extends State<SavedScreen> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildWatchStatusFilterRow(AppPalette colors) {
+    const statuses = [
+      (key: 'all', labelKey: 'status_all'),
+      (key: 'watching', labelKey: 'status_watching'),
+      (key: 'planned', labelKey: 'status_planned'),
+      (key: 'completed', labelKey: 'status_completed'),
+      (key: 'dropped', labelKey: 'status_dropped'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: statuses.map((s) {
+          final bool active = _watchStatusFilter == s.key;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: PremiumBounceButton(
+              onTap: () => setState(() => _watchStatusFilter = s.key),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: active ? const Color(0xFF910029) : colors.card,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: active ? const Color(0xFF910029) : colors.border,
+                  ),
+                ),
+                child: Text(
+                  AppLocalizations.t(s.labelKey),
+                  style: GoogleFonts.montserrat(
+                    color: active ? Colors.white : colors.secondaryText,
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 
@@ -179,6 +228,9 @@ class _SavedScreenState extends State<SavedScreen> {
     switch (_activeTab) {
       case _SavedWideTab.saved:
         entries = savedList
+            .where((a) =>
+                _watchStatusFilter == 'all' ||
+                BookmarkManager.getWatchStatus(a.id) == _watchStatusFilter)
             .map(
               (a) => _WideWatchlistEntry(
                 anime: a,
@@ -274,9 +326,8 @@ class _SavedScreenState extends State<SavedScreen> {
             'episode_item_title',
             {'num': '$episodeNumber'},
           ),
-          thumbnailUrl: anime.bannerUrl.isNotEmpty
-              ? anime.bannerUrl
-              : anime.posterUrl,
+          thumbnailUrl:
+              anime.bannerUrl.isNotEmpty ? anime.bannerUrl : anime.posterUrl,
         ),
       ),
     );
@@ -381,8 +432,8 @@ class _SavedScreenState extends State<SavedScreen> {
     }
 
     final String assetPath = _activeTab == _SavedWideTab.history
-        ? 'assets/images/empty_history.gif'
-        : 'assets/images/empty_saved.gif';
+        ? 'assets/images/empty_history.webp'
+        : 'assets/images/empty_saved.webp';
 
     return MascotEmptyState(
       assetPath: assetPath,
@@ -411,6 +462,7 @@ class _SavedScreenState extends State<SavedScreen> {
             savedAnimeNotifier,
             favoriteAnimeIdsNotifier,
             favoriteAnimeModelsNotifier,
+            animeWatchStatusNotifier,
             watchHistoryState,
           ]),
           builder: (context, _) {
@@ -463,8 +515,9 @@ class _SavedScreenState extends State<SavedScreen> {
                                 const SizedBox(width: 8),
                                 _buildWideTabButton(
                                   tab: _SavedWideTab.history,
-                                  label: AppLocalizations.t('menu_watch_history')
-                                      .toUpperCase(),
+                                  label:
+                                      AppLocalizations.t('menu_watch_history')
+                                          .toUpperCase(),
                                 ),
                               ],
                             ),
@@ -655,11 +708,10 @@ class _SavedScreenState extends State<SavedScreen> {
                                       : Colors.white.withValues(alpha: 0.05),
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(
-                                    color:
-                                        _formatFilter != _SavedFormatFilter.all
-                                            ? const Color(0xFF910029)
-                                            : Colors.white
-                                                .withValues(alpha: 0.12),
+                                    color: _formatFilter !=
+                                            _SavedFormatFilter.all
+                                        ? const Color(0xFF910029)
+                                        : Colors.white.withValues(alpha: 0.12),
                                   ),
                                 ),
                                 child: Row(
@@ -695,6 +747,22 @@ class _SavedScreenState extends State<SavedScreen> {
                     ),
                   ),
                 ),
+
+                // 2.5. Көру статусы қойындылары («Барлығы», «Қарап жүрмін», «Жоспарда», «Аяқтадым», «Тастадым»)
+                if (_activeTab == _SavedWideTab.saved)
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1240),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(32, 0, 32, 18),
+                          child: _buildWatchStatusFilterRow(
+                            AppColors.of(context),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
 
                 // 3. 16:9 кең карточкалар торы (maxWidth: 1240, орталанған)
                 if (entries.isEmpty)
@@ -780,6 +848,7 @@ class _SavedScreenState extends State<SavedScreen> {
             savedAnimeNotifier,
             favoriteAnimeIdsNotifier,
             favoriteAnimeModelsNotifier,
+            animeWatchStatusNotifier,
             watchHistoryState,
           ]),
           builder: (context, _) {
@@ -992,19 +1061,19 @@ class _SavedScreenState extends State<SavedScreen> {
         icon = Icons.bookmark_border_rounded;
         title = AppLocalizations.t('saved_empty_title');
         description = AppLocalizations.t('saved_empty_desc_unified');
-        assetPath = 'assets/images/empty_saved.gif';
+        assetPath = 'assets/images/empty_saved.webp';
         break;
       case _SavedWideTab.favorites:
         icon = Icons.favorite_border_rounded;
         title = AppLocalizations.t('favorites_empty_title');
         description = AppLocalizations.t('favorites_empty_subtitle_mobile');
-        assetPath = 'assets/images/empty_saved.gif';
+        assetPath = 'assets/images/empty_saved.webp';
         break;
       case _SavedWideTab.history:
         icon = Icons.history_rounded;
         title = AppLocalizations.t('history_empty_title');
         description = AppLocalizations.t('history_empty_subtitle');
-        assetPath = 'assets/images/empty_history.gif';
+        assetPath = 'assets/images/empty_history.webp';
         break;
     }
 
@@ -1084,7 +1153,8 @@ class _MobileWatchlistRowCard extends StatelessWidget {
     final anime = entry.anime;
     final history = entry.historyItem;
     final String imageUrl = _resolveWideImageUrl(anime);
-    final double progress = history != null ? history.progress.clamp(0.0, 1.0) : 0.0;
+    final double progress =
+        history != null ? history.progress.clamp(0.0, 1.0) : 0.0;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,

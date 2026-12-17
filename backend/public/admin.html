@@ -821,6 +821,28 @@
   </style>
 </head>
 <body>
+  <!-- Admin JWT Login Overlay (visible by default until verified as admin) -->
+  <div id="admin-login-overlay" style="display:flex;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.98);align-items:center;justify-content:center;padding:20px;">
+    <form id="admin-login-form" style="width:100%;max-width:400px;background:#0e0e13;border:1px solid rgba(255,255,255,0.12);padding:28px;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,0.75);">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px;">
+        <div class="brand-mark" aria-hidden="true">あ</div>
+        <div>
+          <h2 style="margin:0;font-size:18px;color:#fff;">Arigato Admin</h2>
+          <p style="margin:2px 0 0;font-size:12.5px;color:#9a9aa6;">Тек әкімші (admin) аккаунтымен кіріңіз</p>
+        </div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label for="admin-email" style="display:block;font-size:12px;color:#b8b8c4;margin-bottom:6px;">Email</label>
+        <input id="admin-email" type="email" required autocomplete="username" placeholder="admin@arigato.app" style="width:100%;box-sizing:border-box;padding:11px 12px;background:#14141a;border:1px solid rgba(255,255,255,0.14);border-radius:8px;color:#fff;font-size:14px;" />
+      </div>
+      <div style="margin-bottom:16px;">
+        <label for="admin-password" style="display:block;font-size:12px;color:#b8b8c4;margin-bottom:6px;">Құпиясөз</label>
+        <input id="admin-password" type="password" required autocomplete="current-password" placeholder="••••••••" style="width:100%;box-sizing:border-box;padding:11px 12px;background:#14141a;border:1px solid rgba(255,255,255,0.14);border-radius:8px;color:#fff;font-size:14px;" />
+      </div>
+      <div id="admin-login-error" style="display:none;margin-bottom:12px;padding:9px 11px;border-radius:8px;background:rgba(145,0,41,0.22);border:1px solid rgba(217,30,75,0.5);color:#ffd1dc;font-size:12.5px;"></div>
+      <button type="submit" id="admin-login-submit" style="width:100%;height:44px;border:none;border-radius:999px;background:#910029;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">Кіру</button>
+    </form>
+  </div>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -837,6 +859,7 @@
           <span id="last-updated-text">Жүктелуде...</span>
         </div>
         <button type="button" class="btn" id="refresh-btn">Жаңарту</button>
+        <button type="button" class="btn" id="admin-logout-btn" style="border-color:rgba(145,0,41,0.55);color:#fff;">Шығу</button>
       </div>
     </div>
 
@@ -846,6 +869,8 @@
       <a class="nav-pill" href="#sec-rankings">ТОП Анимелер</a>
       <a class="nav-pill" href="#sec-users">Қолданушылар &amp; Ban</a>
       <a class="nav-pill" href="#sec-content">Жаңа аниме &amp; Хабарлама</a>
+      <a class="nav-pill" href="#sec-reports">Қате видеолар (Reports)</a>
+      <a class="nav-pill" href="#sec-subscriptions">Жазылымдар мен төлемдер</a>
       <a class="nav-pill" href="#sec-dubs">Озвучка қосу</a>
     </nav>
   </header>
@@ -1152,6 +1177,111 @@
         </table>
       </div>
     </section>
+
+    <!-- 7. VIDEO REPORTS (ҚАТЕ ВИДЕОЛАР / REPORTS) -->
+    <section id="sec-reports" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Қате видеолар (Reports)</h2>
+          <p class="panel-sub">Плеердегі «Қате видео?» батырмасы арқылы қолданушылар жіберген шағымдар (PostgreSQL `video_reports`).</p>
+        </div>
+        <div class="filter-toolbar">
+          <select id="report-filter" aria-label="Шағым сүзгісі" style="width:auto;min-width:165px;">
+            <option value="all">Барлық шағымдар</option>
+            <option value="open">Тек Ашық</option>
+            <option value="resolved">Тек Шешілді</option>
+          </select>
+        </div>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="reports-table-caption" class="table-wrapper">
+        <table class="responsive-table">
+          <caption id="reports-table-caption">Қате видео шағымдары кестесі</caption>
+          <thead>
+            <tr>
+              <th scope="col">Аниме</th>
+              <th scope="col">Қолданушы</th>
+              <th scope="col">Серия / Озвучка</th>
+              <th scope="col">Себеп</th>
+              <th scope="col">Уақыты</th>
+              <th scope="col">Мәртебе</th>
+              <th scope="col">Әрекеттер</th>
+            </tr>
+          </thead>
+          <tbody id="reports-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 8. SUBSCRIPTIONS & PAYMENTS (ЖАЗЫЛЫМДАР МЕН ТӨЛЕМДЕР) -->
+    <section id="sec-subscriptions" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Жазылымдар мен төлемдер (Demo + Admin)</h2>
+          <p class="panel-sub">Тарифтер бойынша сүзу, қолданушыға қолмен Plus/Pro беру немесе Тегінге қайтару және демо-төлемдер журналы.</p>
+        </div>
+        <div class="filter-toolbar">
+          <select id="sub-plan-filter" aria-label="Тариф сүзгісі" style="width:auto;min-width:165px;">
+            <option value="">Барлық тарифтер</option>
+            <option value="free">Тегін (Free)</option>
+            <option value="plus">Arigato Plus</option>
+            <option value="pro">Arigato Pro</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="kpi-grid" style="margin-bottom:16px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Arigato Plus</div>
+          <div class="kpi-value" id="sub-kpi-plus">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Arigato Pro</div>
+          <div class="kpi-value" id="sub-kpi-pro">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Транзакциялар</div>
+          <div class="kpi-value" id="sub-kpi-tx">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Демо-табыс (₸)</div>
+          <div class="kpi-value" id="sub-kpi-revenue">0 ₸</div>
+        </div>
+      </div>
+
+      <div tabindex="0" role="region" class="table-wrapper" style="margin-bottom:18px;">
+        <table class="responsive-table">
+          <caption>Қолданушылар тарифтері</caption>
+          <thead>
+            <tr>
+              <th scope="col">Қолданушы</th>
+              <th scope="col">Тариф</th>
+              <th scope="col">Аяқталу күні</th>
+              <th scope="col">AI лимит</th>
+              <th scope="col">Тарифті өзгерту</th>
+            </tr>
+          </thead>
+          <tbody id="sub-users-tbody"></tbody>
+        </table>
+      </div>
+
+      <div tabindex="0" role="region" class="table-wrapper">
+        <table class="responsive-table">
+          <caption>Соңғы демо-төлемдер және тариф ауыстыру тарихы</caption>
+          <thead>
+            <tr>
+              <th scope="col">Чек</th>
+              <th scope="col">Қолданушы</th>
+              <th scope="col">Тариф / Мерзім</th>
+              <th scope="col">Сома</th>
+              <th scope="col">Күйі</th>
+              <th scope="col">Уақыты</th>
+            </tr>
+          </thead>
+          <tbody id="sub-tx-tbody"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <div id="status-region" aria-live="polite" aria-atomic="true"></div>
@@ -1161,6 +1291,7 @@
       let currentChartMode = 'yearly';
       let lastStats = null;
       let allUsers = [];
+      let allReports = [];
 
       const statusRegion = document.getElementById('status-region');
       const lastUpdatedText = document.getElementById('last-updated-text');
@@ -1190,17 +1321,123 @@
         }
       }
 
+      const ADMIN_TOKEN_KEY = 'arigato_admin_jwt_v1';
+
+      function getAdminToken() {
+        try {
+          return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+        } catch (_) {
+          return '';
+        }
+      }
+
+      function setAdminToken(token) {
+        try {
+          if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+          else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        } catch (_) {}
+      }
+
+      function showAdminLogin(errorText = '') {
+        const overlay = document.getElementById('admin-login-overlay');
+        const errBox = document.getElementById('admin-login-error');
+        if (overlay) overlay.style.display = 'flex';
+        if (errBox) {
+          if (errorText) {
+            errBox.textContent = errorText;
+            errBox.style.display = 'block';
+          } else {
+            errBox.style.display = 'none';
+          }
+        }
+      }
+
+      function hideAdminLogin() {
+        const overlay = document.getElementById('admin-login-overlay');
+        if (overlay) overlay.style.display = 'none';
+      }
+
       async function apiFetch(url, options = {}) {
+        const token = getAdminToken();
+        if (!token) {
+          showAdminLogin();
+          throw new Error('Әкімші ретінде кіру қажет');
+        }
+        const mergedHeaders = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...(options.headers || {}),
+        };
         const res = await fetch(url, {
           cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
           ...options,
+          headers: mergedHeaders,
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403) {
+          setAdminToken('');
+          showAdminLogin(data.message || data.error || 'Тек әкімші (admin) рұқсаты қажет');
+          throw new Error(data.message || data.error || `HTTP ${res.status}`);
+        }
         if (!res.ok) {
-          throw new Error(data.error || `HTTP ${res.status}`);
+          throw new Error(data.message || data.error || `HTTP ${res.status}`);
         }
         return data;
+      }
+
+      document.getElementById('admin-login-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = (document.getElementById('admin-email')?.value || '').trim();
+        const password = document.getElementById('admin-password')?.value || '';
+        const btn = document.getElementById('admin-login-submit');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.token || !data.user) {
+            showAdminLogin(data.message || data.error || 'Кіру мүмкін болмады');
+            return;
+          }
+          if (String(data.user.role || '').toLowerCase() !== 'admin') {
+            setAdminToken('');
+            showAdminLogin('Сізде әкімші рұқсаты жоқ');
+            return;
+          }
+          // Server-side double-check (role === 'admin' + ADMIN_EMAIL) BEFORE saving token
+          const verifyRes = await fetch('/api/admin/stats', {
+            cache: 'no-store',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${data.token}`,
+            },
+          });
+          if (!verifyRes.ok) {
+            setAdminToken('');
+            showAdminLogin('Сізде әкімші рұқсаты жоқ');
+            return;
+          }
+          setAdminToken(data.token);
+          hideAdminLogin();
+          if (typeof loadAllData === 'function') loadAllData();
+          else location.reload();
+        } catch (err) {
+          showAdminLogin(err.message || 'Серверге қосылу қатесі');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      });
+
+      document.getElementById('admin-logout-btn')?.addEventListener('click', () => {
+        setAdminToken('');
+        showAdminLogin('Сіз әкімші панелінен шықтыңыз');
+      });
+
+      if (!getAdminToken()) {
+        showAdminLogin();
       }
 
       function renderKpis(overview) {
@@ -1216,7 +1453,7 @@
           `Сақталғандар: <strong>${overview.totalBookmarks ?? 0}</strong> • Тарих: <strong>${overview.totalHistory ?? 0}</strong>`;
         document.getElementById('kpi-catalog').textContent = overview.totalAnimes ?? 0;
         document.getElementById('kpi-notif-sub').innerHTML =
-          `Хабарламалар: <strong>${overview.totalNotifications ?? 0}</strong>`;
+          `Хабарламалар: <strong>${overview.totalNotifications ?? 0}</strong> • Шағымдар: <strong>${overview.openReports ?? 0}</strong>`;
       }
 
       function renderTrafficChart() {
@@ -1472,8 +1709,20 @@
           tdAuth.appendChild(authBadge);
 
           const tdRole = document.createElement('td');
-          tdRole.dataset.label = 'Рөлі';
-          tdRole.textContent = user.role || 'user';
+          tdRole.dataset.label = 'Жазылым / Статистика';
+          const hasSub = Boolean(user.hasSubscription || (user.plan && user.plan !== 'free'));
+          const planLabel = hasSub
+            ? `Жазылым: Бар (${String(user.plan || 'plus').toUpperCase()})`
+            : 'Жазылым: Жоқ (Тегін)';
+          const subBadge = document.createElement('span');
+          subBadge.className = `badge ${hasSub ? 'badge-active' : 'badge-email'}`;
+          subBadge.textContent = planLabel;
+          const metaLine = document.createElement('div');
+          metaLine.style.fontSize = '11px';
+          metaLine.style.opacity = '0.75';
+          metaLine.style.marginTop = '4px';
+          metaLine.textContent = `✓ ${Number(user.watchedEpisodesCount || 0)} серия · 🔖 ${Number(user.savedCount || 0)}`;
+          tdRole.append(subBadge, metaLine);
 
           const tdLast = document.createElement('td');
           tdLast.dataset.label = 'Соңғы кіру';
@@ -1624,6 +1873,113 @@
         }
       }
 
+      async function resolveReport(reportId) {
+        try {
+          await apiFetch(`/api/admin/reports/${encodeURIComponent(reportId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'resolved' }),
+          });
+          showToast(`Шағым #${reportId} «Шешілді» деп белгіленді`);
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      }
+
+      async function deleteReport(reportId) {
+        try {
+          await apiFetch(`/api/admin/reports/${encodeURIComponent(reportId)}`, {
+            method: 'DELETE',
+          });
+          showToast(`Шағым #${reportId} өшірілді`);
+          await loadAllData();
+        } catch (err) {
+          showToast(`Қате: ${err.message}`);
+        }
+      }
+
+      function renderReportsTable() {
+        const tbody = document.getElementById('reports-tbody');
+        const filterEl = document.getElementById('report-filter');
+        const filter = filterEl ? filterEl.value : 'all';
+        const filtered = (allReports || []).filter((r) => {
+          if (filter === 'open') return r.status !== 'resolved';
+          if (filter === 'resolved') return r.status === 'resolved';
+          return true;
+        });
+
+        tbody.replaceChildren();
+        if (filtered.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 7;
+          td.className = 'empty-msg';
+          td.textContent = 'Қате видео бойынша шағымдар жоқ';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        filtered.forEach((r) => {
+          const tr = document.createElement('tr');
+
+          const th = document.createElement('th');
+          th.scope = 'row';
+          th.textContent = `${r.animeTitle || `Anime #${r.animeId}`} (#${r.animeId})`;
+
+          const tdUser = document.createElement('td');
+          tdUser.dataset.label = 'Қолданушы';
+          tdUser.textContent = r.userEmail || r.userId || 'Қонақ';
+
+          const tdEp = document.createElement('td');
+          tdEp.dataset.label = 'Серия / Озвучка';
+          tdEp.textContent = `${r.episode || 1}-серия • ${r.voiceover || 'AniLibria'}`;
+
+          const tdReason = document.createElement('td');
+          tdReason.dataset.label = 'Себеп';
+          tdReason.textContent = r.reason || '—';
+
+          const tdTime = document.createElement('td');
+          tdTime.dataset.label = 'Уақыты';
+          tdTime.textContent = formatTime(r.createdAt);
+
+          const tdStatus = document.createElement('td');
+          tdStatus.dataset.label = 'Мәртебе';
+          const badge = document.createElement('span');
+          const isResolved = r.status === 'resolved';
+          badge.className = `badge ${isResolved ? 'badge-active' : 'badge-banned'}`;
+          badge.textContent = isResolved ? 'Шешілді' : 'Ашық';
+          tdStatus.appendChild(badge);
+
+          const tdActions = document.createElement('td');
+          tdActions.dataset.label = 'Әрекеттер';
+          const actWrap = document.createElement('div');
+          actWrap.style.display = 'flex';
+          actWrap.style.gap = '8px';
+          actWrap.style.flexWrap = 'wrap';
+
+          if (!isResolved) {
+            const resolveBtn = document.createElement('button');
+            resolveBtn.type = 'button';
+            resolveBtn.className = 'btn btn-success';
+            resolveBtn.textContent = 'Шешілді';
+            resolveBtn.addEventListener('click', () => resolveReport(r.id));
+            actWrap.appendChild(resolveBtn);
+          }
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-danger';
+          delBtn.textContent = 'Өшіру';
+          delBtn.addEventListener('click', () => deleteReport(r.id));
+          actWrap.appendChild(delBtn);
+
+          tdActions.appendChild(actWrap);
+          tr.append(th, tdUser, tdEp, tdReason, tdTime, tdStatus, tdActions);
+          tbody.appendChild(tr);
+        });
+      }
+
       function populateAnimeSelect(animes) {
         const select = document.getElementById('dub-anime-select');
         const idInput = document.getElementById('dub-anime-id');
@@ -1704,18 +2060,108 @@
         });
       }
 
+      let lastSubscriptionsData = null;
+
+      async function setAdminUserPlan(userId, plan) {
+        try {
+          await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/plan`, {
+            method: 'POST',
+            body: JSON.stringify({ plan }),
+          });
+          showToast(`Тариф жаңартылды: ${plan.toUpperCase()}`);
+          await loadAllData();
+        } catch (err) {
+          showToast(err.message || 'Тарифті өзгерту қатесі', true);
+        }
+      }
+
+      function renderSubscriptionsSection(subData) {
+        if (!subData) return;
+        const kpi = subData.kpi || {};
+        const elPlus = document.getElementById('sub-kpi-plus');
+        const elPro = document.getElementById('sub-kpi-pro');
+        const elTx = document.getElementById('sub-kpi-tx');
+        const elRev = document.getElementById('sub-kpi-revenue');
+        if (elPlus) elPlus.textContent = kpi.plusCount ?? 0;
+        if (elPro) elPro.textContent = kpi.proCount ?? 0;
+        if (elTx) elTx.textContent = kpi.totalTransactions ?? 0;
+        if (elRev) elRev.textContent = `${Number(kpi.totalRevenueKzt || 0).toLocaleString('ru-RU')} ₸`;
+
+        const filterVal = (document.getElementById('sub-plan-filter')?.value || '').toLowerCase();
+        const usersBody = document.getElementById('sub-users-tbody');
+        if (usersBody) {
+          usersBody.innerHTML = '';
+          const usersList = (subData.users || []).filter((u) => !filterVal || (u.plan || 'free') === filterVal);
+          usersList.forEach((u) => {
+            const tr = document.createElement('tr');
+            const planName = String(u.plan || 'free').toUpperCase();
+            const expStr = u.planExpiresAt ? formatDateTime(u.planExpiresAt) : '—';
+            const aiStr = `${u.aiRequestsToday ?? 0} / ${u.aiDailyLimit ?? 5}`;
+            tr.innerHTML = `
+              <td data-label="Қолданушы"><strong>${escapeHtml(u.name || u.email)}</strong><br><small style="color:#8b8b99">${escapeHtml(u.email || '')}</small></td>
+              <td data-label="Тариф"><span class="badge">${escapeHtml(planName)}</span></td>
+              <td data-label="Аяқталу күні">${escapeHtml(expStr)}</td>
+              <td data-label="AI лимит">${escapeHtml(aiStr)}</td>
+              <td data-label="Тарифті өзгерту" style="display:flex;gap:6px;flex-wrap:wrap;"></td>
+            `;
+            const actCell = tr.lastElementChild;
+            ['free', 'plus', 'pro'].forEach((p) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'btn';
+              btn.style.padding = '5px 10px';
+              btn.style.fontSize = '11.5px';
+              if ((u.plan || 'free') === p) {
+                btn.style.background = '#910029';
+                btn.style.borderColor = '#910029';
+              }
+              btn.textContent = p.toUpperCase();
+              btn.addEventListener('click', () => setAdminUserPlan(u.id || u.email, p));
+              actCell.appendChild(btn);
+            });
+            usersBody.appendChild(tr);
+          });
+        }
+
+        const txBody = document.getElementById('sub-tx-tbody');
+        if (txBody) {
+          txBody.innerHTML = '';
+          (subData.transactions || []).forEach((tx) => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td data-label="Чек"><code>${escapeHtml(tx.receiptCode)}</code></td>
+              <td data-label="Қолданушы">${escapeHtml(tx.userEmail)}</td>
+              <td data-label="Тариф">${escapeHtml(String(tx.plan || '').toUpperCase())} (${escapeHtml(tx.billingCycle || 'monthly')})</td>
+              <td data-label="Сома">${Number(tx.amountKzt || 0).toLocaleString('ru-RU')} ₸</td>
+              <td data-label="Күйі">${tx.isDemo ? 'Demo' : 'Admin'} • ${escapeHtml(tx.status || 'completed')}</td>
+              <td data-label="Уақыты">${escapeHtml(formatDateTime(tx.createdAt))}</td>
+            `;
+            txBody.appendChild(tr);
+          });
+        }
+      }
+
+      document.getElementById('sub-plan-filter')?.addEventListener('change', () => {
+        renderSubscriptionsSection(lastSubscriptionsData);
+      });
+
       async function loadAllData() {
         try {
-          const [statsRes, usersRes, animesRes, notifsRes, dubsRes] = await Promise.all([
+          const [statsRes, usersRes, animesRes, notifsRes, dubsRes, reportsRes, subsRes] = await Promise.all([
             apiFetch('/api/admin/stats'),
             apiFetch('/api/admin/users'),
             apiFetch('/api/admin/animes'),
             apiFetch('/api/admin/notifications'),
             apiFetch('/api/admin/dubs'),
+            apiFetch('/api/admin/reports'),
+            apiFetch('/api/admin/subscriptions'),
           ]);
 
           lastStats = statsRes;
+          hideAdminLogin();
           allUsers = usersRes.data || [];
+          allReports = reportsRes.data || [];
+          lastSubscriptionsData = subsRes;
 
           renderKpis(statsRes.overview || {});
           renderTrafficChart();
@@ -1737,6 +2183,8 @@
           populateAnimeSelect(animesRes.data || []);
           renderNotifications(notifsRes.data || []);
           renderDubsTable(dubsRes.data || []);
+          renderReportsTable();
+          renderSubscriptionsSection(lastSubscriptionsData);
 
           lastUpdatedText.textContent = `Жаңартылды: ${new Date().toLocaleTimeString('kk-KZ')}`;
         } catch (err) {
@@ -1749,6 +2197,7 @@
       document.getElementById('refresh-btn').addEventListener('click', loadAllData);
       document.getElementById('user-search').addEventListener('input', renderUsersTable);
       document.getElementById('user-filter').addEventListener('change', renderUsersTable);
+      document.getElementById('report-filter').addEventListener('change', renderReportsTable);
 
       const btnYearly = document.getElementById('btn-chart-yearly');
       const btnDaily = document.getElementById('btn-chart-daily');

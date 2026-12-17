@@ -1,9 +1,12 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
+import '../data/api_service.dart';
 import 'shimmer_skeleton.dart';
 
-/// Желі суреті: жүктелу/қате кезінде қою-сұр (#121212) контейнер мен белгіше көрсетеді.
+/// Желі суреті: `w342`/`w500` TMDB өлшемі, міндетті `memCacheWidth` (<= 420px),
+/// `FilterQuality.medium`, 200ms fade-in және дискілік кэштеу (`CachedNetworkImage`).
 class NetworkPoster extends StatelessWidget {
   const NetworkPoster({
     super.key,
@@ -24,45 +27,53 @@ class NetworkPoster extends StatelessWidget {
       color: palette.shimmerBase,
       alignment: Alignment.center,
       child: Icon(
-        Icons.broken_image_outlined,
-        color: palette.secondaryText,
-        size: 32,
+        Icons.movie_outlined,
+        color: palette.secondaryText.withValues(alpha: 0.45),
+        size: 28,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final cleanUrl = url.trim().replaceFirst('http://', 'https://');
-
-    if (cleanUrl.isEmpty) {
+    final rawClean = url.trim().replaceFirst('http://', 'https://');
+    if (rawClean.isEmpty) {
       return _buildFallbackPlaceholder(context);
     }
 
-    return Image.network(
-      cleanUrl,
-      fit: fit,
-      alignment: alignment,
-      cacheWidth: cacheWidth,
-      filterQuality: FilterQuality.high,
-      width: double.infinity,
-      height: double.infinity,
-      loadingBuilder: (context, child, loadingProgress) {
-        if (loadingProgress == null) return child;
-        return const PosterShimmerPlaceholder();
-      },
-      errorBuilder: (context, error, stackTrace) {
-        final proxyUrl =
-            'https://wsrv.nl/?url=${Uri.encodeComponent(cleanUrl)}&w=780&output=jpg';
-        return Image.network(
-          proxyUrl,
+    final String targetSize =
+        (cacheWidth != null && cacheWidth! > 380) ? 'w500' : 'w342';
+    final String optimizedUrl = ApiService.isTmdbImageUrl(rawClean)
+        ? ApiService.tmdbSizedImageUrl(rawClean, size: targetSize)
+        : ApiService.webSafeImageUrl(rawClean);
+    final String effectiveUrl = optimizedUrl.isNotEmpty ? optimizedUrl : rawClean;
+
+    final double dpr = MediaQuery.devicePixelRatioOf(context);
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double logicalW =
+            constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                ? constraints.maxWidth
+                : 185.0;
+        final int resolvedCacheWidth = (cacheWidth ?? (logicalW * dpr).round())
+            .clamp(160, 420);
+
+        return CachedNetworkImage(
+          imageUrl: effectiveUrl,
           fit: fit,
           alignment: alignment,
-          cacheWidth: cacheWidth,
-          filterQuality: FilterQuality.high,
+          memCacheWidth: resolvedCacheWidth,
+          fadeInDuration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          fadeInCurve: Curves.easeOutCubic,
+          filterQuality: FilterQuality.medium,
           width: double.infinity,
           height: double.infinity,
-          errorBuilder: (_, __, ___) => _buildFallbackPlaceholder(context),
+          placeholder: (_, __) => const PosterShimmerPlaceholder(),
+          errorWidget: (_, __, ___) => _buildFallbackPlaceholder(context),
         );
       },
     );

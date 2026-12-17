@@ -7,6 +7,7 @@ import '../core/localization/app_localizations.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import 'premium_bounce_button.dart';
+import 'shimmer_skeleton.dart';
 
 /// ═══════════════════════════════════════════════════════════════════════════
 /// SIX CONSISTENT UI STATES (UNIFIED DESIGN SYSTEM)
@@ -19,8 +20,7 @@ import 'premium_bounce_button.dart';
 /// ═══════════════════════════════════════════════════════════════════════════
 
 // ── 1. AppLoadingState ───────────────────────────────────────────────────────
-/// Standard loading indicator with red CircularProgressIndicator (#E50914)
-/// and localized status/help text in 3 languages.
+/// Standard skeleton loading state using the shared lightweight shimmer clock.
 class AppLoadingState extends StatelessWidget {
   const AppLoadingState({
     super.key,
@@ -31,7 +31,7 @@ class AppLoadingState extends StatelessWidget {
   /// Custom status text. If null, defaults to localized "loading_please_wait".
   final String? text;
 
-  /// If true, renders a smaller spinner suitable for inline blocks or cards.
+  /// If true, renders a smaller shimmer skeleton suitable for inline blocks.
   final bool compact;
 
   @override
@@ -46,13 +46,10 @@ class AppLoadingState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(
-                  color: AppColors.accentRed,
-                  strokeWidth: 2.8,
-                ),
+              const ShimmerBox(
+                width: 140,
+                height: 12,
+                borderRadius: BorderRadius.all(Radius.circular(999)),
               ),
               const SizedBox(height: 10),
               Text(
@@ -72,30 +69,36 @@ class AppLoadingState extends StatelessWidget {
 
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(
-              width: 38,
-              height: 38,
-              child: CircularProgressIndicator(
-                color: AppColors.accentRed,
-                strokeWidth: 3.2,
+        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 28.0),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ShimmerBox(
+                width: double.infinity,
+                height: 16,
+                borderRadius: BorderRadius.all(Radius.circular(8)),
               ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              displayText,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.lato(
-                color: secondaryTextColor,
-                fontSize: 13,
-                fontWeight: FontWeight.w400,
-                height: 1.4,
+              const SizedBox(height: 12),
+              const ShimmerBox(
+                width: 260,
+                height: 12,
+                borderRadius: BorderRadius.all(Radius.circular(8)),
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              Text(
+                displayText,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.lato(
+                  color: secondaryTextColor,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w400,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -103,11 +106,10 @@ class AppLoadingState extends StatelessWidget {
 }
 
 // ── 2. AppSuccessSnackBar ───────────────────────────────────────────────────
-/// Floating snackbar on elevated #121212 background with green check #00C853.
-/// Strictly reserved for:
-/// - Saved to favorites (action: View list)
-/// - Removed from favorites (action: Undo)
-/// - History cleared
+/// Legacy compatibility hook — routine success actions now use in-place
+/// micro-animations (bookmark ripple, inline ✓, smooth collapse) rather than
+/// heavy bottom SnackBars. Kept as a clean no-op so no bottom banner ever pops
+/// over the mobile nav capsule or floating AI button.
 class AppSuccessSnackBar {
   static void show(
     BuildContext context, {
@@ -116,69 +118,7 @@ class AppSuccessSnackBar {
     VoidCallback? onAction,
     Duration duration = const Duration(seconds: 4),
   }) {
-    final ScaffoldMessengerState? messenger =
-        ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-
-    final palette = AppColors.of(context);
-    final theme = Theme.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: theme.cardColor,
-        elevation: 6,
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: palette.border, width: 1.0),
-        ),
-        duration: duration,
-        content: Row(
-          children: [
-            const Icon(
-              Icons.check_circle_rounded,
-              color: AppColors.success,
-              size: 22,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                message,
-                style: GoogleFonts.lato(
-                  color: theme.colorScheme.onSurface,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                  height: 1.3,
-                ),
-              ),
-            ),
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(width: 8),
-              PremiumBounceButton(
-                onTap: () {
-                  messenger.hideCurrentSnackBar();
-                  onAction();
-                },
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Text(
-                    actionLabel,
-                    style: GoogleFonts.lato(
-                      color: AppColors.success,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
+    // Intentionally silent: feedback is rendered in-place on the action control.
   }
 }
 

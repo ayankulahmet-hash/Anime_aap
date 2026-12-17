@@ -127,20 +127,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   void _showNotice(String message) {
-    final colors = AppColors.of(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            message,
-            style: AppTheme.body(color: colors.primaryText),
-          ),
-          backgroundColor: colors.card,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1400),
-        ),
-      );
+    // Routine actions (delete, mark all read) use in-place UI feedback.
   }
 
   List<_NotificationItemData> _itemsForSection(
@@ -185,7 +172,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: MascotEmptyState(
-                        assetPath: 'assets/images/empty_notifications.gif',
+                        assetPath: 'assets/images/empty_notifications.webp',
                         fallbackIcon: Icons.notifications_none_rounded,
                         title: AppLocalizations.t('notifications_empty_title'),
                         subtitle:
@@ -324,7 +311,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                     weekItems.isEmpty)
                                   MascotEmptyState(
                                     assetPath:
-                                        'assets/images/empty_notifications.gif',
+                                        'assets/images/empty_notifications.webp',
                                     fallbackIcon:
                                         Icons.notifications_none_rounded,
                                     title: AppLocalizations.t(

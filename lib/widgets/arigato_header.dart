@@ -17,7 +17,9 @@ import '../screens/main_shell.dart';
 import '../screens/notifications_screen.dart';
 import '../services/auth_service.dart';
 import 'category_overlay.dart';
+import 'floating_ai_chat.dart';
 import 'mascot_empty_state.dart';
+import 'screen_skeletons.dart';
 import 'premium_bounce_button.dart';
 import 'profile_drawer_overlay.dart';
 
@@ -179,6 +181,7 @@ class _ArigatoWebTopNavbarState extends State<ArigatoWebTopNavbar> {
       _closeCategories();
       _closeSearchDropdown(unfocus: true);
       setState(() => _isNotifOpen = true);
+      ArigatoAiOverlayController.pushBlockingOverlay();
       if (!_notifOverlayController.isShowing) {
         _notifOverlayController.show();
       }
@@ -198,6 +201,9 @@ class _ArigatoWebTopNavbarState extends State<ArigatoWebTopNavbar> {
   void _closeNotificationsPopover() {
     if (_notifOverlayController.isShowing) {
       _notifOverlayController.hide();
+    }
+    if (_isNotifOpen) {
+      ArigatoAiOverlayController.popBlockingOverlay();
     }
     if (_isNotifOpen && mounted) {
       setState(() => _isNotifOpen = false);
@@ -778,6 +784,7 @@ class _ArigatoWebTopNavbarState extends State<ArigatoWebTopNavbar> {
                       return Tooltip(
                         message: AppLocalizations.t('nav_profile_menu'),
                         child: PremiumBounceButton(
+                          enableHaptic: false,
                           onTap: () {
                             _closeCategories();
                             _closeNotificationsPopover();
@@ -838,42 +845,54 @@ class _ArigatoWebTopNavbarState extends State<ArigatoWebTopNavbar> {
       ),
     );
 
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = AppColors.of(context);
+
     return SizedBox(
       height: totalBarHeight,
       width: double.infinity,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 1. Жоғарыдан төменге жұмсақ еритін қара көлеңке-градиент (ешқандай бөлу сызығысыз!)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: -24,
+          // 1. Ықшам, жеңіл фон: Hero үстінде тар жеңіл градиент,
+          //    скролл кезінде төменге қара перде түсірмейтін таза сәл мөлдір фон + нәзік сызық.
+          Positioned.fill(
             child: IgnorePointer(
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.45, 0.78, 1.0],
-                    colors: effectiveFrosted
-                        ? [
-                            Colors.black.withValues(alpha: 0.94),
-                            Colors.black.withValues(alpha: 0.78),
-                            Colors.black.withValues(alpha: 0.28),
-                            Colors.transparent,
-                          ]
-                        : [
-                            Colors.black.withValues(alpha: 0.86),
-                            Colors.black.withValues(alpha: 0.48),
-                            Colors.black.withValues(alpha: 0.14),
-                            Colors.transparent,
-                          ],
-                  ),
-                ),
+                decoration: effectiveFrosted
+                    ? BoxDecoration(
+                        color: isDark
+                            ? const Color(0xEB07070A)
+                            : const Color(0xF2FFFFFF),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : colors.border,
+                            width: 1,
+                          ),
+                        ),
+                      )
+                    : BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0.0, 0.55, 1.0],
+                          colors: isDark
+                              ? [
+                                  Colors.black.withValues(alpha: 0.46),
+                                  Colors.black.withValues(alpha: 0.16),
+                                  Colors.transparent,
+                                ]
+                              : [
+                                  Colors.black.withValues(alpha: 0.28),
+                                  Colors.black.withValues(alpha: 0.08),
+                                  Colors.transparent,
+                                ],
+                        ),
+                      ),
               ),
             ),
           ),
@@ -998,7 +1017,7 @@ class _ArigatoWebTopNavbarState extends State<ArigatoWebTopNavbar> {
           Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
           if (isEmpty)
             MascotEmptyState(
-              assetPath: 'assets/images/empty_notifications.gif',
+              assetPath: 'assets/images/empty_notifications.webp',
               fallbackIcon: Icons.notifications_none_rounded,
               title: AppLocalizations.t('notifications_empty_title'),
               subtitle: AppLocalizations.t('notifications_empty_subtitle'),
@@ -1164,24 +1183,15 @@ class _ArigatoWebTopNavbarState extends State<ArigatoWebTopNavbar> {
 
   Widget _buildSearchDropdownBody() {
     if (_isSearchLoading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 28),
-        child: Center(
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.2,
-              color: Color(0xFF910029),
-            ),
-          ),
-        ),
+      return const NotificationListSkeleton(
+        compact: true,
+        itemCount: 3,
       );
     }
 
     if (_searchSuggestions.isEmpty) {
       return MascotEmptyState(
-        assetPath: 'assets/images/empty_search.gif',
+        assetPath: 'assets/images/empty_search.webp',
         fallbackIcon: Icons.search_off_rounded,
         title: AppLocalizations.t('search_empty_title'),
         subtitle: AppLocalizations.t('search_empty_query_hint'),

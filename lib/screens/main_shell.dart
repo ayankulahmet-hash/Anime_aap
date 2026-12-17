@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/localization/app_localizations.dart';
@@ -9,7 +8,10 @@ import '../data/api_service.dart';
 import '../models/anime_model.dart';
 import '../services/auth_service.dart';
 import '../utils/platform_layout.dart';
+import '../utils/web_url_sync.dart';
 import '../widgets/arigato_header.dart';
+import '../widgets/floating_ai_chat.dart';
+import '../widgets/micro_feedback.dart';
 import '../widgets/category_overlay.dart';
 import 'anime_player_screen.dart';
 import 'downloads_screen.dart';
@@ -71,7 +73,8 @@ class _MainShellState extends State<MainShell> {
   int _currentIndex = 0;
   int _previousIndex = 0;
   final GlobalKey _tabsStackKey = GlobalKey();
-  final ValueNotifier<bool> _isHomeScrolledNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _isHomeScrolledNotifier =
+      ValueNotifier<bool>(false);
 
   @override
   void initState() {
@@ -95,19 +98,28 @@ class _MainShellState extends State<MainShell> {
     if (msg == null || msg.isEmpty || !mounted) return;
     ApiService.bannedMessageNotifier.value = null;
     authService.logout();
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            msg,
-            style: GoogleFonts.lato(color: Colors.white),
-          ),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 5),
-        ),
-      );
+    ArigatoTopNotice.show(
+      context,
+      message: msg,
+      isError: true,
+      duration: const Duration(seconds: 4),
+    );
+  }
+
+  static String _urlForTab(int index) {
+    switch (index) {
+      case 1:
+        return '/saved';
+      case 2:
+        return '/catalog';
+      case 3:
+        return '/profile';
+      case 4:
+        return '/new';
+      case 0:
+      default:
+        return '/';
+    }
   }
 
   void _onActiveTabChanged() {
@@ -117,6 +129,7 @@ class _MainShellState extends State<MainShell> {
         _previousIndex = _currentIndex;
         _currentIndex = next;
       });
+      syncBrowserUrl(_urlForTab(next));
     }
   }
 
@@ -280,44 +293,54 @@ class _MainShellState extends State<MainShell> {
             return Scaffold(
               backgroundColor: theme.scaffoldBackgroundColor,
               extendBody: isMobile,
-              body: showDesktopTopNav
-                  ? Stack(
-                      children: [
-                        // Басты бет, Популярный және Сақталғандар беттері 70px мөлдір панельдің дәл астынан өтеді;
-                        // Профиль бетіне жоғарыдан 70px бос орын беріледі.
-                        Positioned.fill(
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              top: _currentIndex == 3
-                                  ? ArigatoWebTopNavbar.barHeight
-                                  : 0,
-                            ),
-                            child: tabsContent,
-                          ),
-                        ),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: ValueListenableBuilder<bool>(
-                            valueListenable: _isHomeScrolledNotifier,
-                            builder: (context, isHomeScrolled, _) {
-                              final bool isFrosted =
-                                  _currentIndex != 0 || isHomeScrolled;
-                              return ArigatoWebTopNavbar(
-                                activeSection: _sectionForTab(_currentIndex),
-                                isFrosted: isFrosted,
-                                onSelectTab: _selectTab,
-                                onNotificationsTap: _openNotifications,
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    )
-                  : tabsContent,
+              body: Stack(
+                children: [
+                  Positioned.fill(
+                    child: showDesktopTopNav
+                        ? Stack(
+                            children: [
+                              // Басты бет, Популярный және Сақталғандар беттері 70px мөлдір панельдің дәл астынан өтеді;
+                              // Профиль бетіне жоғарыдан 70px бос орын беріледі.
+                              Positioned.fill(
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: _currentIndex == 3
+                                        ? ArigatoWebTopNavbar.barHeight
+                                        : 0,
+                                  ),
+                                  child: tabsContent,
+                                ),
+                              ),
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: ValueListenableBuilder<bool>(
+                                  valueListenable: _isHomeScrolledNotifier,
+                                  builder: (context, isHomeScrolled, _) {
+                                    final bool isFrosted =
+                                        _currentIndex != 0 || isHomeScrolled;
+                                    return ArigatoWebTopNavbar(
+                                      activeSection:
+                                          _sectionForTab(_currentIndex),
+                                      isFrosted: isFrosted,
+                                      onSelectTab: _selectTab,
+                                      onNotificationsTap: _openNotifications,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          )
+                        : tabsContent,
+                  ),
+                  const Positioned.fill(
+                    child: FloatingAiChatOverlay(),
+                  ),
+                ],
+              ),
               bottomNavigationBar: isMobile
-                  ? _buildCapsuleBottomNav(context, colors, isDark)
+                  ? _buildDockedBottomNav(context, colors, isDark)
                   : null,
             );
           },
@@ -326,71 +349,113 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  /// Телефон (`shortestSide < 600`): 4 бөлімді жүзбелі капсула BottomNavigationBar
-  Widget _buildCapsuleBottomNav(
+  /// Телефон (`shortestSide < 600`): шетінен шетіне нық отыратын минималистік
+  /// кинотеатрлық төменгі навигация панелі (сырғымалы #910029 жоғарғы сызықпен, вибрациясыз).
+  Widget _buildDockedBottomNav(
     BuildContext context,
     AppPalette colors,
     bool isDark,
   ) {
-    final theme = Theme.of(context);
-    return SafeArea(
-      top: false,
-      bottom: true,
-      child: Container(
-        height: 64,
-        margin: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final int activeIdx = _currentIndex.clamp(0, _navTabs.length - 1);
+    final Color barBg =
+        isDark ? const Color(0xF008080C) : const Color(0xF5FFFFFF);
+    final Color topBorderColor =
+        isDark ? Colors.white.withValues(alpha: 0.08) : colors.border;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: reduceMotion ? 1.0 : 0.0, end: 1.0),
+      duration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      builder: (context, opacity, child) =>
+          Opacity(opacity: opacity, child: child),
+      child: DecoratedBox(
         decoration: BoxDecoration(
-          color: isDark ? AppColors.elevated : theme.cardColor,
-          borderRadius: BorderRadius.circular(32),
-          border: Border.all(
-            color: colors.border,
-            width: 1.0,
+          color: barBg,
+          border: Border(
+            top: BorderSide(color: topBorderColor, width: 1.0),
           ),
-          boxShadow: [
-            BoxShadow(
-              color: isDark ? const Color(0x66000000) : const Color(0x18000000),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: List.generate(_navTabs.length, (index) {
-            final bool isSelected = _currentIndex == index;
-            final tabWidget = _CapsuleNavTabItem(
-              icon: _navTabs[index].icon,
-              label: context.tr(_navTabs[index].labelKey),
-              isSelected: isSelected,
-              inactiveColor: colors.secondaryText,
-              onTap: () => _selectTab(index),
-            );
-            if (isSelected) {
-              return Flexible(
-                fit: FlexFit.loose,
-                child: tabWidget,
-              );
-            }
-            return tabWidget;
-          }),
+        child: SafeArea(
+          top: false,
+          bottom: true,
+          child: SizedBox(
+            height: 60,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final double tabWidth = constraints.maxWidth / _navTabs.length;
+                final double indicatorWidth = (tabWidth * 0.44).clamp(28.0, 56.0);
+                final double indicatorLeft =
+                    (activeIdx * tabWidth) + ((tabWidth - indicatorWidth) / 2);
+
+                return Stack(
+                  children: [
+                    // Жоғарғы жиекте бірқалыпты сырғып өтетін #910029 шие-қызыл индикатор сызығы
+                    AnimatedPositioned(
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      top: 0,
+                      left: indicatorLeft,
+                      width: indicatorWidth,
+                      height: 2.5,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF910029),
+                          borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(2),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF910029)
+                                  .withValues(alpha: 0.5),
+                              blurRadius: 6,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // 4 тең енді бөлім: Басты, Сақталған, Іздеу, Профиль
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: List.generate(_navTabs.length, (index) {
+                        final bool isSelected = _currentIndex == index;
+                        return Expanded(
+                          child: _DockedNavTabItem(
+                            icon: _navTabs[index].icon,
+                            label: context.tr(_navTabs[index].labelKey),
+                            isSelected: isSelected,
+                            isDark: isDark,
+                            inactiveColor: colors.secondaryText,
+                            onTap: () => _selectTab(index),
+                          ),
+                        );
+                      }),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Мобильді жүзбелі капсула панелінің микро-анимациялы таб элементі:
-/// - Басқанда `scale: 0.92` жұмсақ серпіліс + `HapticFeedback.selectionClick()`
-/// - Белсенді `#910029` капсула `280ms Curves.easeOutCubic` арқылы созылып-жиырылады
-/// - Белсенді иконка `AnimatedScale` (`1.0 -> 1.12`) арқылы жеңіл үлкейеді
-/// - Белсенді атау `AnimatedSize` (`260ms`) + `AnimatedOpacity` арқылы сырғып ашылады
-class _CapsuleNavTabItem extends StatefulWidget {
-  const _CapsuleNavTabItem({
+/// Төменгі минималистік навигация панелінің жеке таб элементі (вибрациясыз):
+/// - Басқанда `scale: 0.93` жұмсақ серпіліс + нәзік жарықтық реакциясы
+/// - Белсенді иконка мен атау жұмсақ түс ауысуымен ерекшеленеді
+/// - Барлық 4 бөлімде иконка + ықшам жазу әрқашан анық көрінеді
+class _DockedNavTabItem extends StatefulWidget {
+  const _DockedNavTabItem({
     required this.icon,
     required this.label,
     required this.isSelected,
+    required this.isDark,
     required this.inactiveColor,
     required this.onTap,
   });
@@ -398,14 +463,15 @@ class _CapsuleNavTabItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final bool isSelected;
+  final bool isDark;
   final Color inactiveColor;
   final VoidCallback onTap;
 
   @override
-  State<_CapsuleNavTabItem> createState() => _CapsuleNavTabItemState();
+  State<_DockedNavTabItem> createState() => _DockedNavTabItemState();
 }
 
-class _CapsuleNavTabItemState extends State<_CapsuleNavTabItem> {
+class _DockedNavTabItemState extends State<_DockedNavTabItem> {
   bool _isPressed = false;
 
   void _setPressed(bool value) {
@@ -417,96 +483,74 @@ class _CapsuleNavTabItemState extends State<_CapsuleNavTabItem> {
   @override
   Widget build(BuildContext context) {
     final bool isSelected = widget.isSelected;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final Color activeColor =
+        widget.isDark ? Colors.white : const Color(0xFF910029);
+    final Color effectiveColor = isSelected ? activeColor : widget.inactiveColor;
 
     return Semantics(
       button: true,
       label: widget.label,
       selected: isSelected,
-      child: Tooltip(
-        message: widget.label,
-        child: Listener(
-          onPointerDown: (_) {
-            HapticFeedback.selectionClick();
-            _setPressed(true);
-          },
-          onPointerUp: (_) => _setPressed(false),
-          onPointerCancel: (_) => _setPressed(false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: AnimatedScale(
-              scale: _isPressed ? 0.92 : 1.0,
-              duration: const Duration(milliseconds: 110),
-              curve: Curves.easeOutCubic,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                padding: EdgeInsets.symmetric(
-                  horizontal: isSelected ? 14 : 9,
-                  vertical: 10,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => _setPressed(true),
+        onTapUp: (_) {
+          _setPressed(false);
+          widget.onTap();
+        },
+        onTapCancel: () => _setPressed(false),
+        child: AnimatedOpacity(
+          opacity: _isPressed ? 0.72 : 1.0,
+          duration:
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          child: AnimatedScale(
+            scale: (_isPressed && !reduceMotion) ? 0.93 : 1.0,
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedScale(
+                  scale: (isSelected && !reduceMotion) ? 1.08 : 1.0,
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    widget.icon,
+                    size: 22,
+                    color: effectiveColor,
+                  ),
                 ),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? const Color(0xFF910029)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    AnimatedScale(
-                      scale: isSelected ? 1.12 : 1.0,
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                      child: Icon(
-                        widget.icon,
-                        size: 22,
-                        color:
-                            isSelected ? Colors.white : widget.inactiveColor,
-                      ),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: AnimatedDefaultTextStyle(
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    style: GoogleFonts.montserrat(
+                      color: effectiveColor,
+                      fontSize: 10.5,
+                      fontWeight:
+                          isSelected ? FontWeight.w700 : FontWeight.w500,
+                      letterSpacing: 0.1,
+                      height: 1.1,
                     ),
-                    Flexible(
-                      fit: FlexFit.loose,
-                      child: ClipRect(
-                        child: AnimatedSize(
-                          duration: const Duration(milliseconds: 260),
-                          curve: Curves.easeOutCubic,
-                          alignment: Alignment.centerLeft,
-                          child: AnimatedOpacity(
-                            opacity: isSelected ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            child: isSelected
-                                ? Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        fit: FlexFit.loose,
-                                        child: Text(
-                                          widget.label,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: GoogleFonts.lato(
-                                            color: Colors.white,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: 0.15,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),

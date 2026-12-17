@@ -12,6 +12,7 @@ import '../utils/platform_layout.dart';
 import '../widgets/arigato_header.dart';
 import '../widgets/category_overlay.dart';
 import '../widgets/popular_card.dart';
+import '../widgets/screen_skeletons.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
@@ -494,15 +495,11 @@ class _GenreDetailScreenState extends State<GenreDetailScreen> {
     if (_isLoadingMore) {
       return Padding(
         padding: EdgeInsets.only(top: 12, bottom: bottomPad),
-        child: const Center(
-          child: SizedBox(
-            width: 28,
-            height: 28,
-            child: CircularProgressIndicator(
-              color: AppColors.accent,
-              strokeWidth: 2.8,
-            ),
-          ),
+        child: PosterGridSkeleton(
+          isDesktop: !isMobile,
+          shrinkWrap: true,
+          itemCount: isMobile ? 2 : 5,
+          padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 48),
         ),
       );
     }

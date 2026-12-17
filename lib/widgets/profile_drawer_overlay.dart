@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -15,8 +16,11 @@ import '../screens/downloads_screen.dart';
 import '../screens/main_shell.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/saved_screen.dart';
+import '../screens/subscription_screen.dart';
 import '../screens/welcome_screen.dart';
 import '../services/auth_service.dart';
+import 'floating_ai_chat.dart';
+import 'micro_feedback.dart';
 import 'premium_bounce_button.dart';
 import 'shimmer_skeleton.dart';
 import 'ui_state_widgets.dart';
@@ -59,6 +63,7 @@ class ProfileDrawerOverlay {
     VoidCallback? onOpenNotifications,
   }) {
     unawaited(ensureKodikPrefLoaded());
+    ArigatoAiOverlayController.pushBlockingOverlay();
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -110,7 +115,7 @@ class ProfileDrawerOverlay {
           ],
         );
       },
-    );
+    ).whenComplete(ArigatoAiOverlayController.popBlockingOverlay);
   }
 }
 
@@ -234,10 +239,9 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
         final bool isDark = themeController.themeMode == ThemeMode.dark;
         final AuthUser? user = authService.currentUser.value;
         final bool isSignedIn = user != null && user.isLoggedIn;
-        final String displayName =
-            isSignedIn && user.username.trim().isNotEmpty
-                ? user.username.trim()
-                : AppLocalizations.t('guest_name');
+        final String displayName = isSignedIn && user.username.trim().isNotEmpty
+            ? user.username.trim()
+            : AppLocalizations.t('guest_name');
         final String initial =
             displayName.isNotEmpty ? displayName[0].toUpperCase() : 'A';
         final String userAvatar = (user?.avatarUrl ?? '').trim();
@@ -517,7 +521,24 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                               Divider(height: 1, color: dividerColor),
                               const SizedBox(height: 8),
 
-                              // 2. Тізімдер мен Бөлімдер (артық «Профиль» жолы алынып тасталды!)
+                              // 2. Жазылымдар (Бар / Жоқ + тариф бейджі + мерзімі)
+                              _DrawerMenuTile(
+                                icon: Icons.workspace_premium_rounded,
+                                label: (user?.isPaidPlan ?? false)
+                                    ? '${AppLocalizations.t('nav_subscription')}: ${(user?.plan ?? 'plus').toUpperCase()}'
+                                    : '${AppLocalizations.t('nav_subscription')}: ${AppLocalizations.t('sub_free_name')}',
+                                primaryText: primaryText,
+                                hoverFill: hoverFill,
+                                onTap: () {
+                                  Navigator.of(context).pop();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          const SubscriptionScreen(),
+                                    ),
+                                  );
+                                },
+                              ),
                               _DrawerMenuTile(
                                 icon: Icons.bookmark_border_rounded,
                                 label: AppLocalizations.t('nav_saved'),
@@ -547,11 +568,28 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                                 onTap: _openNotifications,
                               ),
                               _DrawerMenuTile(
-                                icon: Icons.download_outlined,
-                                label: AppLocalizations.t('menu_downloads'),
+                                icon: kIsWeb
+                                    ? Icons.android_rounded
+                                    : Icons.download_outlined,
+                                label: kIsWeb
+                                    ? AppLocalizations.t('menu_download_apk')
+                                    : AppLocalizations.t('menu_downloads'),
                                 primaryText: primaryText,
                                 hoverFill: hoverFill,
-                                onTap: _openDownloads,
+                                onTap: () {
+                                  if (kIsWeb) {
+                                    Navigator.of(context).pop();
+                                    ArigatoTopNotice.show(
+                                      widget.rootContext,
+                                      message: AppLocalizations.t(
+                                        'menu_download_apk_sub',
+                                      ),
+                                      isError: false,
+                                    );
+                                  } else {
+                                    _openDownloads();
+                                  }
+                                },
                               ),
 
                               Padding(
@@ -590,7 +628,8 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                                   children: [
                                     Icon(
                                       Icons.language_rounded,
-                                      color: primaryText.withValues(alpha: 0.88),
+                                      color:
+                                          primaryText.withValues(alpha: 0.88),
                                       size: 20,
                                     ),
                                     const SizedBox(width: 12),
@@ -680,7 +719,8 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                                       isDark
                                           ? Icons.dark_mode_outlined
                                           : Icons.wb_sunny_outlined,
-                                      color: primaryText.withValues(alpha: 0.88),
+                                      color:
+                                          primaryText.withValues(alpha: 0.88),
                                       size: 20,
                                     ),
                                     const SizedBox(width: 12),
@@ -699,8 +739,7 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                                     Switch(
                                       value: isDark,
                                       activeThumbColor: Colors.white,
-                                      activeTrackColor:
-                                          const Color(0xFF910029),
+                                      activeTrackColor: const Color(0xFF910029),
                                       inactiveThumbColor: secondaryText,
                                       inactiveTrackColor: pillSurface,
                                       onChanged: (val) =>
@@ -720,7 +759,8 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                                   children: [
                                     Icon(
                                       Icons.tune_rounded,
-                                      color: primaryText.withValues(alpha: 0.88),
+                                      color:
+                                          primaryText.withValues(alpha: 0.88),
                                       size: 20,
                                     ),
                                     const SizedBox(width: 12),
@@ -741,8 +781,7 @@ class _ProfileSideDrawerPanelState extends State<_ProfileSideDrawerPanel> {
                                     Switch(
                                       value: kodikEnabled,
                                       activeThumbColor: Colors.white,
-                                      activeTrackColor:
-                                          const Color(0xFF910029),
+                                      activeTrackColor: const Color(0xFF910029),
                                       inactiveThumbColor: secondaryText,
                                       inactiveTrackColor: pillSurface,
                                       onChanged: (val) => ProfileDrawerOverlay
@@ -962,7 +1001,8 @@ class _GlassAvatarPickerDialogState extends State<_GlassAvatarPickerDialog> {
                     style: GoogleFonts.lato(color: primaryText, fontSize: 13.5),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: AppLocalizations.t('profile_avatar_custom_hint'),
+                      hintText:
+                          AppLocalizations.t('profile_avatar_custom_hint'),
                       hintStyle: GoogleFonts.lato(
                         color: secondaryText,
                         fontSize: 13,

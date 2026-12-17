@@ -160,9 +160,12 @@
     },
     "sources": {
       "anilibria": {
-        "releaseId": null,
-        "alias": null,
-        "episodeOffset": 0
+        "releaseId": 439,
+        "alias": "shingeki-no-bahamut-genesis",
+        "episodeOffset": 0,
+        "releaseIds": [
+          439
+        ]
       },
       "animevost": {
         "id": 58,
@@ -186,7 +189,7 @@
       "format": "TV"
     },
     "status": "auto",
-    "updatedAt": "2026-11-26T13:26:39.683Z"
+    "updatedAt": "2026-12-17T12:20:33.121Z"
   },
   "21733": {
     "anilistId": 21733,
@@ -380,6 +383,43 @@
     },
     "status": "auto",
     "updatedAt": "2026-11-26T13:26:41.764Z"
+  },
+  "154587": {
+    "anilistId": 154587,
+    "mal": 52991,
+    "tmdb": null,
+    "sources": {
+      "anilibria": {
+        "releaseId": 9542,
+        "releaseIds": [
+          9542
+        ],
+        "alias": "sousou-no-frieren",
+        "episodeOffset": 0
+      },
+      "animevost": {
+        "id": null,
+        "episodeOffset": 0
+      },
+      "allanime": {
+        "showId": null,
+        "episodeOffset": 0
+      },
+      "external": {
+        "subId": null,
+        "dubId": null,
+        "episodeOffset": 0
+      }
+    },
+    "meta": {
+      "englishTitle": "Frieren: Beyond Journey's End",
+      "romajiTitle": "Sousou no Frieren",
+      "russianTitle": null,
+      "year": 2023,
+      "format": "TV"
+    },
+    "status": "auto",
+    "updatedAt": "2026-12-17T11:31:57.067Z"
   },
   "202851": {
     "anilistId": 202851,

@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'app_colors.dart';
 import 'app_dimens.dart';
+import '../../utils/arigato_motion.dart';
 
 /// Arigato Play — Material 3 OLED Pitch Black Theme.
 abstract final class AppTheme {
@@ -175,6 +176,15 @@ abstract final class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.iOS: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.windows: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.macOS: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.linux: ArigatoPageTransitionsBuilder(),
+        },
+      ),
       scaffoldBackgroundColor: AppColors.darkBg,
       canvasColor: AppColors.darkBg,
       cardColor: AppColors.darkCard,
@@ -486,6 +496,15 @@ abstract final class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.iOS: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.windows: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.macOS: ArigatoPageTransitionsBuilder(),
+          TargetPlatform.linux: ArigatoPageTransitionsBuilder(),
+        },
+      ),
       scaffoldBackgroundColor: AppColors.lightBg,
       canvasColor: AppColors.lightBg,
       cardColor: AppColors.lightCard,

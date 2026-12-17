@@ -21,6 +21,10 @@ final ValueNotifier<Set<String>> favoriteAnimeIdsNotifier =
 final ValueNotifier<Map<String, AnimeModel>> favoriteAnimeModelsNotifier =
     ValueNotifier<Map<String, AnimeModel>>(<String, AnimeModel>{});
 
+/// Әр анименің көру статусы: `animeId -> 'watching' | 'planned' | 'completed' | 'dropped'`.
+final ValueNotifier<Map<String, String>> animeWatchStatusNotifier =
+    ValueNotifier<Map<String, String>>(<String, String>{});
+
 /// Үйлесімділік үшін BookmarkState ChangeNotifier синглтоны
 class BookmarkState extends ChangeNotifier {
   BookmarkState._() {
@@ -42,10 +46,89 @@ class BookmarkState extends ChangeNotifier {
 final BookmarkState bookmarkState = BookmarkState.instance;
 
 class BookmarkManager {
-  static const String _storageKey = 'arigato_saved_bookmarks_v1';
-  static const String _favoritesStorageKey = 'arigato_favorite_anime_ids_v1';
-  static const String _favoriteModelsStorageKey =
-      'arigato_favorite_anime_models_v1';
+  static String get _activeEmail =>
+      ApiService.activeUserEmail.trim().toLowerCase();
+
+  static String? get _storageKey =>
+      _activeEmail.isEmpty ? null : 'lib_${_activeEmail}_bookmarks';
+  static String? get _favoritesStorageKey =>
+      _activeEmail.isEmpty ? null : 'lib_${_activeEmail}_favorites_ids';
+  static String? get _favoriteModelsStorageKey =>
+      _activeEmail.isEmpty ? null : 'lib_${_activeEmail}_favorites_models';
+  static String? get _watchStatusStorageKey =>
+      _activeEmail.isEmpty ? null : 'lib_${_activeEmail}_watch_statuses';
+
+  static int _mutationGen = 0;
+
+  /// Аккаунттан шыққанда (`logout`) немесе аккаунт ауыстырғанда жадтағы
+  /// тізімдерді лезде тазалайды (локалды кэшке немесе серверге тиіспейді).
+  static void clearMemoryOnly() {
+    _mutationGen++;
+    savedAnimeNotifier.value = const [];
+    favoriteAnimeIdsNotifier.value = const <String>{};
+    favoriteAnimeModelsNotifier.value = const <String, AnimeModel>{};
+    animeWatchStatusNotifier.value = const <String, String>{};
+  }
+
+  static String getWatchStatus(String animeId) {
+    final cleanId = animeId.trim();
+    return animeWatchStatusNotifier.value[cleanId] ?? 'planned';
+  }
+
+  static void setWatchStatus(AnimeModel anime, String status) {
+    final cleanId = anime.id.trim();
+    if (cleanId.isEmpty) return;
+    const valid = <String>{'watching', 'planned', 'completed', 'dropped'};
+    final cleanStatus = valid.contains(status) ? status : 'planned';
+    if (!isSaved(cleanId)) {
+      save(anime);
+    }
+    final next = Map<String, String>.from(animeWatchStatusNotifier.value);
+    next[cleanId] = cleanStatus;
+    animeWatchStatusNotifier.value = Map<String, String>.unmodifiable(next);
+    unawaited(_persistWatchStatusesLocal(next));
+    unawaited(
+      ApiService.updateWatchStatus(
+        animeId: cleanId,
+        watchStatus: cleanStatus,
+        title: anime.title,
+        posterUrl: anime.posterUrl,
+      ),
+    );
+  }
+
+  static Future<void> _persistWatchStatusesLocal(Map<String, String> map) async {
+    final key = _watchStatusStorageKey;
+    if (key == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, jsonEncode(map));
+    } catch (_) {}
+  }
+
+  static Future<void> loadWatchStatusesLocal() async {
+    final key = _watchStatusStorageKey;
+    if (key == null) {
+      animeWatchStatusNotifier.value = const <String, String>{};
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(key);
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final loaded = <String, String>{};
+          decoded.forEach((k, v) {
+            final ks = k.toString().trim();
+            final vs = v.toString().trim();
+            if (ks.isNotEmpty && vs.isNotEmpty) loaded[ks] = vs;
+          });
+          animeWatchStatusNotifier.value = Map<String, String>.unmodifiable(loaded);
+        }
+      }
+    } catch (_) {}
+  }
 
   static bool isFavorite(String id) {
     final cleanId = id.trim();
@@ -73,9 +156,16 @@ class BookmarkManager {
   }
 
   static Future<void> _loadFavoritesLocal() async {
+    final String? idsKey = _favoritesStorageKey;
+    final String? modelsKey = _favoriteModelsStorageKey;
+    if (idsKey == null || modelsKey == null) {
+      favoriteAnimeIdsNotifier.value = const <String>{};
+      favoriteAnimeModelsNotifier.value = const <String, AnimeModel>{};
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? raw = prefs.getString(_favoritesStorageKey);
+      final String? raw = prefs.getString(idsKey);
       if (raw != null && raw.trim().isNotEmpty) {
         final dynamic decoded = jsonDecode(raw);
         if (decoded is List) {
@@ -85,8 +175,10 @@ class BookmarkManager {
               .toSet();
           favoriteAnimeIdsNotifier.value = Set<String>.unmodifiable(loaded);
         }
+      } else {
+        favoriteAnimeIdsNotifier.value = const <String>{};
       }
-      final String? rawModels = prefs.getString(_favoriteModelsStorageKey);
+      final String? rawModels = prefs.getString(modelsKey);
       if (rawModels != null && rawModels.trim().isNotEmpty) {
         final dynamic decodedModels = jsonDecode(rawModels);
         if (decodedModels is List) {
@@ -107,6 +199,8 @@ class BookmarkManager {
           favoriteAnimeModelsNotifier.value =
               Map<String, AnimeModel>.unmodifiable(loadedMap);
         }
+      } else {
+        favoriteAnimeModelsNotifier.value = const <String, AnimeModel>{};
       }
     } catch (e) {
       debugPrint('[BookmarkManager] Failed to load favorites: $e');
@@ -117,11 +211,14 @@ class BookmarkManager {
     Set<String> ids,
     Map<String, AnimeModel> models,
   ) async {
+    final String? idsKey = _favoritesStorageKey;
+    final String? modelsKey = _favoriteModelsStorageKey;
+    if (idsKey == null || modelsKey == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_favoritesStorageKey, jsonEncode(ids.toList()));
+      await prefs.setString(idsKey, jsonEncode(ids.toList()));
       await prefs.setString(
-        _favoriteModelsStorageKey,
+        modelsKey,
         jsonEncode(models.values.map((e) => e.toJson()).toList()),
       );
     } catch (e) {
@@ -139,11 +236,26 @@ class BookmarkManager {
   static Future<void> init() => loadBookmarks();
 
   static Future<void> loadBookmarks() async {
+    final String activeEmail = _activeEmail;
+    final String? key = _storageKey;
+    // Қонақ болса — жадты тазалап, ешкімнің дерегін жүктемейміз
+    if (activeEmail.isEmpty || key == null) {
+      clearMemoryOnly();
+      return;
+    }
+
+    // Ескі аккаунттың дерегі араласып кетпеуі үшін алдымен жадты тазалаймыз
+    clearMemoryOnly();
+    final int loadGen = _mutationGen;
     await _loadFavoritesLocal();
+    await loadWatchStatusesLocal();
+    if (_activeEmail != activeEmail || _mutationGen != loadGen) return;
+
     final List<AnimeModel> localList = [];
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? raw = prefs.getString(_storageKey);
+      if (_activeEmail != activeEmail || _mutationGen != loadGen) return;
+      final String? raw = prefs.getString(key);
       if (raw != null && raw.trim().isNotEmpty) {
         final dynamic decoded = jsonDecode(raw);
         if (decoded is List) {
@@ -163,40 +275,32 @@ class BookmarkManager {
           }
         }
       }
-      // Алдымен локалды тізімді бірден көрсетеміз (Optimistic / Local First)
-      if (localList.isNotEmpty || savedAnimeNotifier.value.isEmpty) {
+      if (_activeEmail == activeEmail && _mutationGen == loadGen) {
         savedAnimeNotifier.value = List<AnimeModel>.unmodifiable(localList);
       }
     } catch (e) {
       debugPrint('[BookmarkManager] Failed to load local bookmarks: $e');
     }
 
-    // Node.js серверімен біріктіру (сервер өшік немесе қате болса, локалды деректер өшпейді!)
+    // Тек осы аккаунттың жеке тізімін серверден жүктеу (ескі аккаунтпен араластырмайды)
     try {
       final List<AnimeModel>? serverList = await ApiService.fetchBookmarks();
-      if (serverList != null && serverList.isNotEmpty) {
-        final currentLocal = List<AnimeModel>.from(savedAnimeNotifier.value);
-        final Map<String, AnimeModel> merged = {};
-        // 1. Алдымен жергілікті тізімді сақтаймыз
-        for (final item in currentLocal) {
-          final cid = item.id.trim();
-          if (ApiService.isValidAnilistId(cid)) {
-            merged[cid] = item;
-          }
-        }
-        // 2. Серверден келгендерді қосамыз (егер әлі жоқ болса)
+      if (_activeEmail != activeEmail || _mutationGen != loadGen) return;
+      if (serverList != null) {
+        final Map<String, AnimeModel> deduped = {};
         for (final remote in serverList) {
           final rid = remote.id.trim();
           if (ApiService.isValidAnilistId(rid)) {
-            merged.putIfAbsent(rid, () => remote);
+            deduped.putIfAbsent(rid, () => remote);
           }
         }
-        final combined = merged.values.toList();
-        savedAnimeNotifier.value = List<AnimeModel>.unmodifiable(combined);
-        await _persistLocal(combined);
+        final synced = deduped.values.toList();
+        savedAnimeNotifier.value = List<AnimeModel>.unmodifiable(synced);
+        await _persistLocal(synced);
       }
     } catch (e) {
-      debugPrint('[BookmarkManager] Server sync failed (safe fallback to local): $e');
+      debugPrint(
+          '[BookmarkManager] Server sync failed (safe fallback to local): $e');
     }
 
     unawaited(_upgradeBookmarksToTmdbArtwork());
@@ -251,6 +355,7 @@ class BookmarkManager {
     if (!ApiService.isValidAnilistId(cleanId)) return;
 
     if (!isSaved(cleanId)) {
+      _mutationGen++;
       // 1. Жергілікті күйді лезде жаңарту (Optimistic UI)
       final updatedList = List<AnimeModel>.from(savedAnimeNotifier.value)
         ..insert(0, anime);
@@ -274,6 +379,7 @@ class BookmarkManager {
     if (cleanId.isEmpty) return;
 
     if (isSaved(cleanId)) {
+      _mutationGen++;
       final target = savedAnimeNotifier.value.firstWhere(
         (a) => a.id.trim() == cleanId,
         orElse: () => AnimeModel(id: cleanId, title: ''),
@@ -311,19 +417,23 @@ class BookmarkManager {
   }
 
   static Future<void> _persistLocal(List<AnimeModel> list) async {
+    final String? key = _storageKey;
+    if (key == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final encoded = jsonEncode(list.map((e) => e.toJson()).toList());
-      await prefs.setString(_storageKey, encoded);
+      await prefs.setString(key, encoded);
     } catch (e) {
       debugPrint('[BookmarkManager] Failed to save local bookmarks: $e');
     }
   }
 
   static Future<void> _clearLocal() async {
+    final String? key = _storageKey;
+    if (key == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_storageKey);
+      await prefs.remove(key);
     } catch (e) {
       debugPrint('[BookmarkManager] Failed to clear local bookmarks: $e');
     }

@@ -22,6 +22,7 @@ class AuthApiResult {
     this.offline = false,
     this.statusCode = 0,
     this.message = '',
+    this.token = '',
     this.user,
   });
 
@@ -30,6 +31,7 @@ class AuthApiResult {
   final bool offline;
   final int statusCode;
   final String message;
+  final String token;
   final Map<String, dynamic>? user;
 }
 
@@ -45,11 +47,21 @@ class ApiService {
 
   static String _activeUserEmail = '';
   static String _activeUserId = '';
+  static String _authToken = '';
 
-  static void setSessionIdentity({String? email, String? id}) {
+  static void setSessionIdentity({String? email, String? id, String? token}) {
     _activeUserEmail = (email ?? '').trim().toLowerCase();
     _activeUserId = (id ?? '').trim();
+    if (token != null) {
+      _authToken = token.trim();
+    }
   }
+
+  static void setAuthToken(String? token) {
+    _authToken = (token ?? '').trim();
+  }
+
+  static String get authToken => _authToken;
 
   static void setUserEmail(String? email) {
     _activeUserEmail = (email ?? '').trim().toLowerCase();
@@ -100,7 +112,10 @@ class ApiService {
     }
     if (kIsWeb) {
       final String host = Uri.base.host.trim().toLowerCase();
-      if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
+      if (host == 'localhost' || host == '127.0.0.1') {
+        return 'http://localhost:3000/api';
+      }
+      if (host.isNotEmpty) {
         return '${Uri.base.origin}/api';
       }
       return _defaultProductionApiBaseUrl;
@@ -130,8 +145,7 @@ class ApiService {
         'Content-Type': 'application/json; charset=utf-8',
         'Accept': 'application/json',
         'Cache-Control': 'no-cache',
-        if (_activeUserEmail.isNotEmpty) 'X-User-Email': _activeUserEmail,
-        if (_activeUserId.isNotEmpty) 'X-User-Id': _activeUserId,
+        if (_authToken.isNotEmpty) 'Authorization': 'Bearer $_authToken',
       };
 
   static bool _checkBannedResponse(http.Response res) {
@@ -233,7 +247,9 @@ class ApiService {
     final cleanId = id.trim();
     if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
     try {
-      final uri = Uri.parse('$baseUrl/animes/${Uri.encodeComponent(cleanId)}');
+      final lang = localeNotifier.currentLanguage;
+      final uri = Uri.parse('$baseUrl/animes/${Uri.encodeComponent(cleanId)}')
+          .replace(queryParameters: {'lang': lang});
       final res =
           await http.get(uri, headers: _jsonHeaders).timeout(defaultTimeout);
       if (_checkBannedResponse(res)) return null;
@@ -246,6 +262,179 @@ class ApiService {
       }
     } catch (e) {
       debugPrint('[ApiService] fetchAnimeById offline/error: $e');
+    }
+    return null;
+  }
+
+  /// `POST /api/translate/display` — тек UI көрсетілімі үшін (RAM кэш, БД-ға жазылмайды).
+  static Future<Map<String, String>> translateDisplayBatch({
+    required String targetLang,
+    required List<Map<String, String>> items,
+  }) async {
+    if (disableNetworkSync || items.isEmpty) return const {};
+    final String safeLang = targetLang.trim().toLowerCase();
+    if (safeLang != 'kk' && safeLang != 'ru') return const {};
+    final capped = items.length > 25 ? items.sublist(0, 25) : items;
+    try {
+      final uri = Uri.parse('$baseUrl/translate/display');
+      final res = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'targetLang': safeLang,
+              'items': capped,
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map && decoded['translations'] is Map) {
+          final rawMap = decoded['translations'] as Map;
+          final Map<String, String> out = {};
+          rawMap.forEach((k, v) {
+            final keyStr = k.toString().trim();
+            final valStr = v?.toString().trim() ?? '';
+            if (keyStr.isNotEmpty && valStr.isNotEmpty) {
+              out[keyStr] = valStr;
+            }
+          });
+          return out;
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] translateDisplayBatch error: $e');
+    }
+    return const {};
+  }
+
+  /// `PATCH /api/bookmarks/:animeId/status` — Көру статусын жаңарту (`watching` | `planned` | `completed` | `dropped`).
+  static Future<bool> updateWatchStatus({
+    required String animeId,
+    required String watchStatus,
+    String? title,
+    String? posterUrl,
+  }) async {
+    final cleanId = animeId.trim();
+    if (disableNetworkSync || _authToken.isEmpty || cleanId.isEmpty) {
+      return false;
+    }
+    try {
+      final uri = Uri.parse(
+        '$baseUrl/bookmarks/${Uri.encodeComponent(cleanId)}/status',
+      );
+      final res = await http
+          .patch(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'watchStatus': watchStatus,
+              if ((title ?? '').trim().isNotEmpty) 'title': title!.trim(),
+              if ((posterUrl ?? '').trim().isNotEmpty)
+                'posterUrl': posterUrl!.trim(),
+            }),
+          )
+          .timeout(defaultTimeout);
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (e) {
+      debugPrint('[ApiService] updateWatchStatus error: $e');
+      return false;
+    }
+  }
+
+  /// `GET /api/subscription/me`
+  static Future<Map<String, dynamic>?> fetchSubscriptionMe() async {
+    if (disableNetworkSync || _authToken.isEmpty) return null;
+    try {
+      final uri = Uri.parse('$baseUrl/subscription/me');
+      final res =
+          await http.get(uri, headers: _jsonHeaders).timeout(defaultTimeout);
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map<String, dynamic>) return decoded;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] fetchSubscriptionMe error: $e');
+    }
+    return null;
+  }
+
+  /// `POST /api/subscription/demo-checkout`
+  static Future<Map<String, dynamic>?> demoCheckoutSubscription({
+    required String plan,
+    required String billingCycle,
+  }) async {
+    if (disableNetworkSync || _authToken.isEmpty) return null;
+    try {
+      final uri = Uri.parse('$baseUrl/subscription/demo-checkout');
+      final res = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'plan': plan,
+              'billingCycle': billingCycle,
+            }),
+          )
+          .timeout(defaultTimeout);
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (e) {
+      debugPrint('[ApiService] demoCheckoutSubscription error: $e');
+    }
+    return null;
+  }
+
+  /// `GET /api/ai/quota`
+  static Future<Map<String, dynamic>?> fetchAiQuota() async {
+    if (disableNetworkSync || _authToken.isEmpty) return null;
+    try {
+      final uri = Uri.parse('$baseUrl/ai/quota');
+      final res =
+          await http.get(uri, headers: _jsonHeaders).timeout(defaultTimeout);
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map<String, dynamic>) return decoded;
+      }
+    } catch (e) {
+      debugPrint('[ApiService] fetchAiQuota error: $e');
+    }
+    return null;
+  }
+
+  /// `POST /api/ai/recommend`
+  static Future<Map<String, dynamic>?> askAiAssistant({
+    required String prompt,
+    required String lang,
+  }) async {
+    if (disableNetworkSync) return null;
+    if (_authToken.isEmpty) {
+      return const {'statusCode': 401, 'code': 'AUTH_REQUIRED'};
+    }
+    try {
+      final uri = Uri.parse('$baseUrl/ai/recommend');
+      final res = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'prompt': prompt,
+              'lang': lang,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      try {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map<String, dynamic>) {
+          return {
+            ...decoded,
+            'statusCode': res.statusCode,
+          };
+        }
+      } catch (_) {}
+      return {'statusCode': res.statusCode};
+    } catch (e) {
+      debugPrint('[ApiService] askAiAssistant error: $e');
     }
     return null;
   }
@@ -279,8 +468,9 @@ class ApiService {
   // 2. BOOKMARKS ENDPOINTS
   // -------------------------------------------------------------------------
 
-  /// `GET /api/bookmarks` — offline болса `null` қайтарады (локалды деректі өшірмеу үшін).
+  /// `GET /api/bookmarks` — offline болса `null`, қонақ болса `[]` қайтарады.
   static Future<List<AnimeModel>?> fetchBookmarks() async {
+    if (_activeUserEmail.isEmpty) return const [];
     if (disableNetworkSync) return null;
     try {
       final uri = Uri.parse('$baseUrl/bookmarks');
@@ -327,7 +517,11 @@ class ApiService {
     String status = 'saved',
   }) async {
     final cleanId = anime.id.trim();
-    if (disableNetworkSync || !isValidAnilistId(cleanId)) return false;
+    if (disableNetworkSync ||
+        _activeUserEmail.isEmpty ||
+        !isValidAnilistId(cleanId)) {
+      return false;
+    }
     try {
       final uri = Uri.parse('$baseUrl/bookmarks');
       final payload = {
@@ -354,7 +548,11 @@ class ApiService {
   /// `DELETE /api/bookmarks/:animeId`
   static Future<bool> removeBookmark(String animeId) async {
     final cleanId = animeId.trim();
-    if (disableNetworkSync || !isValidAnilistId(cleanId)) return false;
+    if (disableNetworkSync ||
+        _activeUserEmail.isEmpty ||
+        !isValidAnilistId(cleanId)) {
+      return false;
+    }
     try {
       final uri =
           Uri.parse('$baseUrl/bookmarks/${Uri.encodeComponent(cleanId)}');
@@ -369,7 +567,7 @@ class ApiService {
 
   /// `DELETE /api/bookmarks`
   static Future<bool> clearBookmarks() async {
-    if (disableNetworkSync) return false;
+    if (disableNetworkSync || _activeUserEmail.isEmpty) return false;
     try {
       final uri = Uri.parse('$baseUrl/bookmarks');
       final res =
@@ -387,7 +585,11 @@ class ApiService {
     bool? isSaved,
   }) async {
     final cleanId = anime.id.trim();
-    if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
+    if (disableNetworkSync ||
+        _activeUserEmail.isEmpty ||
+        !isValidAnilistId(cleanId)) {
+      return null;
+    }
     try {
       final uri = Uri.parse('$baseUrl/bookmarks/toggle');
       final payload = {
@@ -423,8 +625,9 @@ class ApiService {
   // 3. WATCH HISTORY / CONTINUE WATCHING ENDPOINTS
   // -------------------------------------------------------------------------
 
-  /// `GET /api/history` — offline болса `null` қайтарады (локалды деректі сақтау үшін).
+  /// `GET /api/history` — offline болса `null`, қонақ болса `[]` қайтарады.
   static Future<List<WatchProgressItem>?> fetchHistory() async {
+    if (_activeUserEmail.isEmpty) return const [];
     if (disableNetworkSync) return null;
     try {
       final uri = Uri.parse('$baseUrl/history');
@@ -456,8 +659,16 @@ class ApiService {
   }
 
   /// `PUT /api/history`
-  static Future<bool> upsertHistory(WatchProgressItem item) async {
-    if (disableNetworkSync || item.animeId.trim().isEmpty) return false;
+  static Future<bool> upsertHistory(
+    WatchProgressItem item, {
+    int totalEpisodes = 0,
+    bool isMovie = false,
+  }) async {
+    if (disableNetworkSync ||
+        _activeUserEmail.isEmpty ||
+        item.animeId.trim().isEmpty) {
+      return false;
+    }
     try {
       final uri = Uri.parse('$baseUrl/history');
       final payload = {
@@ -468,6 +679,8 @@ class ApiService {
         'episodeNumber': item.episodeNumber,
         'positionSeconds': item.positionSeconds,
         'durationSeconds': item.durationSeconds,
+        'totalEpisodes': totalEpisodes,
+        'isMovie': isMovie,
         'voiceover': item.selectedVoiceover,
         'selectedVoiceover': item.selectedVoiceover,
         'selectedLanguage': item.selectedLanguage,
@@ -486,6 +699,43 @@ class ApiService {
       return res.statusCode >= 200 && res.statusCode < 300;
     } catch (e) {
       debugPrint('[ApiService] upsertHistory offline/error: $e');
+      return false;
+    }
+  }
+
+  /// `POST /api/library/:animeId/episodes/:episode/toggle`
+  static Future<bool> toggleEpisodeWatched({
+    required String animeId,
+    required int episodeNumber,
+    String title = '',
+    String posterUrl = '',
+    int totalEpisodes = 0,
+    bool isMovie = false,
+  }) async {
+    final cleanId = animeId.trim();
+    if (disableNetworkSync || _activeUserEmail.isEmpty || cleanId.isEmpty) {
+      return false;
+    }
+    try {
+      final uri = Uri.parse(
+        '$baseUrl/library/${Uri.encodeComponent(cleanId)}/episodes/$episodeNumber/toggle',
+      );
+      final res = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              'title': title,
+              'posterUrl': posterUrl,
+              'totalEpisodes': totalEpisodes,
+              'isMovie': isMovie,
+            }),
+          )
+          .timeout(defaultTimeout);
+      if (_checkBannedResponse(res)) return false;
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (e) {
+      debugPrint('[ApiService] toggleEpisodeWatched offline/error: $e');
       return false;
     }
   }
@@ -694,9 +944,14 @@ class ApiService {
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final userMap = _extractUserMap(decoded);
+        final tokenStr = (decoded?['token'] ?? '').toString().trim();
+        if (tokenStr.isNotEmpty) {
+          setAuthToken(tokenStr);
+        }
         return AuthApiResult(
           success: true,
           statusCode: res.statusCode,
+          token: tokenStr,
           user: userMap,
         );
       }
@@ -793,9 +1048,14 @@ class ApiService {
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final userMap = _extractUserMap(decoded);
+        final tokenStr = (decoded?['token'] ?? '').toString().trim();
+        if (tokenStr.isNotEmpty) {
+          setAuthToken(tokenStr);
+        }
         return AuthApiResult(
           success: true,
           statusCode: res.statusCode,
+          token: tokenStr,
           user: userMap,
         );
       }
@@ -1075,6 +1335,8 @@ class ApiService {
     String? format,
     int? totalEpisodes,
     bool includeKodik = false,
+    bool fast = false,
+    bool extra = false,
   }) async {
     final cleanId = animeId.trim();
     if (disableNetworkSync || !isValidAnilistId(cleanId)) return null;
@@ -1084,6 +1346,8 @@ class ApiService {
       final query = <String, String>{
         'episode': '$ep',
         'includeKodik': includeKodik ? 'true' : 'false',
+        if (fast) 'fast': '1',
+        if (extra) 'extra': '1',
         if ((romajiTitle ?? '').trim().isNotEmpty)
           'romaji': romajiTitle!.trim(),
         if ((englishTitle ?? '').trim().isNotEmpty)
@@ -1103,7 +1367,7 @@ class ApiService {
 
       final res = await http
           .get(uri, headers: _jsonHeaders)
-          .timeout(const Duration(seconds: 16));
+          .timeout(Duration(seconds: fast ? 7 : 12));
       if (_checkBannedResponse(res)) return null;
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(utf8.decode(res.bodyBytes));
@@ -1145,34 +1409,58 @@ class ApiService {
     return null;
   }
 
+  /// `POST /api/reports` — «Қате видео?» шағымын PostgreSQL `video_reports` кестесіне жіберу.
+  static Future<bool> submitVideoReport({
+    required String animeId,
+    required String animeTitle,
+    required int episode,
+    String? voiceover,
+    required String reason,
+  }) async {
+    final cleanId = animeId.trim();
+    if (disableNetworkSync || cleanId.isEmpty) return false;
+    try {
+      final uri = Uri.parse('$baseUrl/reports');
+      final res = await http
+          .post(
+            uri,
+            headers: _jsonHeaders,
+            body: jsonEncode({
+              if (_activeUserId.isNotEmpty) 'userId': _activeUserId,
+              if (_activeUserEmail.isNotEmpty) 'userEmail': _activeUserEmail,
+              'animeId': cleanId,
+              'animeTitle': animeTitle.trim(),
+              'episode': episode < 1 ? 1 : episode,
+              'voiceover': (voiceover ?? '').trim().isNotEmpty
+                  ? voiceover!.trim()
+                  : 'AniLibria',
+              'reason': reason.trim().isNotEmpty
+                  ? reason.trim()
+                  : 'Видео ойнамайды',
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (_checkBannedResponse(res)) return false;
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (e) {
+      debugPrint('[ApiService] submitVideoReport offline/error: $e');
+      return false;
+    }
+  }
+
   /// `POST /api/report-mapping` — Қате видео сәйкестігі туралы шағым жіберу.
   static Future<bool> reportWrongMapping({
     required String anilistId,
     required int episode,
     required String voiceover,
   }) async {
-    final cleanId = anilistId.trim();
-    if (disableNetworkSync || !isValidAnilistId(cleanId)) return false;
-    try {
-      final uri = Uri.parse('$baseUrl/report-mapping');
-      final res = await http
-          .post(
-            uri,
-            headers: _jsonHeaders,
-            body: jsonEncode({
-              'anilistId': cleanId,
-              'episode': episode < 1 ? 1 : episode,
-              'voiceover':
-                  voiceover.trim().isNotEmpty ? voiceover.trim() : 'AniLibria',
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
-      if (_checkBannedResponse(res)) return false;
-      return res.statusCode >= 200 && res.statusCode < 300;
-    } catch (e) {
-      debugPrint('[ApiService] reportWrongMapping offline/error: $e');
-      return false;
-    }
+    return submitVideoReport(
+      animeId: anilistId,
+      animeTitle: 'Anime #$anilistId',
+      episode: episode,
+      voiceover: voiceover,
+      reason: 'Басқа серия',
+    );
   }
 
   /// `POST /api/analytics/watch` — Таңдалған озвучка мен қаралым аналитикасын сақтау.
@@ -1307,6 +1595,16 @@ class ApiService {
   }
 
   static String webSafeImageUrl(String? rawUrl) => webSafeLogoUrl(rawUrl);
+
+  /// TMDB (`image.tmdb.org/t/p/...`) суретін нақты оптималды өлшемге (`w342`, `w500`, `w780`, `w1280`)
+  /// ауыстырып, тікелей HTTPS арқылы қайтарады (TMDB-ді `/api/image-proxy` арқылы өткізбейді).
+  static String tmdbSizedImageUrl(String? rawUrl, {required String size}) {
+    final String safe = webSafeImageUrl(rawUrl);
+    if (!safe.startsWith(_tmdbImgBase)) return safe;
+    final int slashIdx = safe.indexOf('/', _tmdbImgBase.length);
+    if (slashIdx <= _tmdbImgBase.length) return safe;
+    return '$_tmdbImgBase$size${safe.substring(slashIdx)}';
+  }
 
   static String _artworkCacheKey(String animeId, int seasonNumber) {
     final s = seasonNumber < 1 ? 1 : seasonNumber;
@@ -1827,7 +2125,7 @@ class AnimeEpisodeStill {
         .toString()
         .trim();
     final String resolvedUrl = rawUrl.startsWith('/')
-        ? 'https://image.tmdb.org/t/p/w780$rawUrl'
+        ? 'https://image.tmdb.org/t/p/w500$rawUrl'
         : rawUrl;
     return AnimeEpisodeStill(
       episodeNumber: epNum,
@@ -1929,7 +2227,7 @@ class AnimeArtworkData {
       for (final raw in json['episodeStills'] as List) {
         if (raw is String && raw.trim().isNotEmpty) {
           final url = raw.trim().startsWith('/')
-              ? 'https://image.tmdb.org/t/p/w780${raw.trim()}'
+              ? 'https://image.tmdb.org/t/p/w500${raw.trim()}'
               : raw.trim();
           if (ApiService.isTmdbImageUrl(url)) {
             stills.add(url);

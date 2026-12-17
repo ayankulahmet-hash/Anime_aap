@@ -12,6 +12,7 @@ import '../data/bookmark_state.dart';
 import '../models/anime.dart';
 import '../utils/platform_layout.dart';
 import 'genre_chip.dart';
+import 'micro_feedback.dart';
 import 'premium_bounce_button.dart';
 import 'shimmer_skeleton.dart';
 
@@ -90,25 +91,46 @@ class _HeroBannerState extends State<HeroBanner> {
 
   String _resolvedBackdropUrl({required bool isMobile}) {
     if (isMobile) {
-      // Телефонда (< 600px) көлденең backdropUrl емес, тік/портреттік жоғары сапалы постер қолданылады
+      // Телефонда (< 600px) тік постер үшін жеңіл w500 қолданылады
       if (widget.anime.posterUrl.trim().isNotEmpty) {
-        return ApiService.webSafeImageUrl(widget.anime.posterUrl.trim());
+        return ApiService.tmdbSizedImageUrl(
+          widget.anime.posterUrl.trim(),
+          size: 'w500',
+        );
       }
       if (_artwork != null && _artwork!.posterUrl.trim().isNotEmpty) {
-        return ApiService.webSafeImageUrl(_artwork!.posterUrl.trim());
+        return ApiService.tmdbSizedImageUrl(
+          _artwork!.posterUrl.trim(),
+          size: 'w500',
+        );
       }
-      return ApiService.webSafeImageUrl(widget.anime.coverUrl.trim());
+      return ApiService.tmdbSizedImageUrl(
+        widget.anime.coverUrl.trim(),
+        size: 'w780',
+      );
     }
     if (_artwork != null && _artwork!.hasTmdbBackdrop) {
-      return ApiService.webSafeImageUrl(_artwork!.backdropUrl.trim());
+      return ApiService.tmdbSizedImageUrl(
+        _artwork!.backdropUrl.trim(),
+        size: 'w1280',
+      );
     }
     if (ApiService.isCleanOfficialImageUrl(widget.anime.coverUrl)) {
-      return ApiService.webSafeImageUrl(widget.anime.coverUrl.trim());
+      return ApiService.tmdbSizedImageUrl(
+        widget.anime.coverUrl.trim(),
+        size: 'w1280',
+      );
     }
     if (widget.anime.coverUrl.trim().isNotEmpty) {
-      return ApiService.webSafeImageUrl(widget.anime.coverUrl.trim());
+      return ApiService.tmdbSizedImageUrl(
+        widget.anime.coverUrl.trim(),
+        size: 'w1280',
+      );
     }
-    return ApiService.webSafeImageUrl(widget.anime.posterUrl.trim());
+    return ApiService.tmdbSizedImageUrl(
+      widget.anime.posterUrl.trim(),
+      size: 'w500',
+    );
   }
 
   String get _resolvedLogoUrl {
@@ -123,8 +145,7 @@ class _HeroBannerState extends State<HeroBanner> {
   }
 
   String _inferAgeRating() {
-    final lowerGenres =
-        widget.anime.genres.map((g) => g.toLowerCase()).toSet();
+    final lowerGenres = widget.anime.genres.map((g) => g.toLowerCase()).toSet();
     if (lowerGenres.contains('horror') ||
         lowerGenres.contains('psychological') ||
         lowerGenres.contains('thriller')) {
@@ -163,8 +184,9 @@ class _HeroBannerState extends State<HeroBanner> {
     final String backdropUrl = _resolvedBackdropUrl(isMobile: isMobile);
     final String logoUrl = _resolvedLogoUrl;
     final double ratingVal = _resolvedRating;
-    final String synopsisText = widget.anime.synopsis.trim().isNotEmpty
-        ? widget.anime.synopsis.trim()
+    final String rawDesc = widget.anime.displayDescription().trim();
+    final String synopsisText = rawDesc.isNotEmpty
+        ? rawDesc
         : widget.anime.displayTitle();
 
     if (!isMobile) {
@@ -203,9 +225,12 @@ class _HeroBannerState extends State<HeroBanner> {
                   ? CachedNetworkImage(
                       imageUrl: backdropUrl,
                       fit: BoxFit.cover,
-                      memCacheWidth: 1080,
-                      fadeInDuration: const Duration(milliseconds: 260),
-                      filterQuality: FilterQuality.high,
+                      memCacheWidth: (MediaQuery.sizeOf(context).width *
+                              MediaQuery.devicePixelRatioOf(context))
+                          .round()
+                          .clamp(360, 780),
+                      fadeInDuration: const Duration(milliseconds: 200),
+                      filterQuality: FilterQuality.medium,
                       alignment: const Alignment(0.0, -0.25),
                       placeholder: (context, url) =>
                           const PosterShimmerPlaceholder(),
@@ -304,9 +329,9 @@ class _HeroBannerState extends State<HeroBanner> {
                 ? CachedNetworkImage(
                     imageUrl: backdropUrl,
                     fit: BoxFit.cover,
-                    memCacheWidth: 1920,
-                    fadeInDuration: const Duration(milliseconds: 260),
-                    filterQuality: FilterQuality.high,
+                    memCacheWidth: 1280,
+                    fadeInDuration: const Duration(milliseconds: 200),
+                    filterQuality: FilterQuality.medium,
                     alignment: Alignment.centerRight,
                     placeholder: (context, url) =>
                         const PosterShimmerPlaceholder(),
@@ -528,24 +553,29 @@ class _HeroBannerState extends State<HeroBanner> {
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(
-                                          isSaved
-                                              ? Icons.check_rounded
-                                              : Icons.add_rounded,
-                                          size: 20,
-                                          color: Colors.white,
+                                        AnimatedBookmarkIcon(
+                                          isSaved: isSaved,
+                                          size: 19,
+                                          savedColor: Colors.white,
+                                          unsavedColor: Colors.white,
                                         ),
                                         const SizedBox(width: 6),
-                                        Text(
-                                          isSaved
-                                              ? AppLocalizations.t('in_list')
-                                              : AppLocalizations.t(
-                                                  'add_to_list_short',
-                                                ),
-                                          style: GoogleFonts.lato(
-                                            color: Colors.white,
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w700,
+                                        AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 180,
+                                          ),
+                                          child: Text(
+                                            isSaved
+                                                ? '${AppLocalizations.t('saved_short')} ✓'
+                                                : AppLocalizations.t(
+                                                    'add_to_list_short',
+                                                  ),
+                                            key: ValueKey<bool>(isSaved),
+                                            style: GoogleFonts.lato(
+                                              color: Colors.white,
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -616,200 +646,199 @@ class _HeroBannerState extends State<HeroBanner> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF910029),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                seasonText.toUpperCase(),
-                style: GoogleFonts.lato(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.6,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF910029),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.68),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.14),
-                  width: 1,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.star_rounded,
-                    color: AppColors.ratingStar,
-                    size: 15,
+                child: Text(
+                  seasonText.toUpperCase(),
+                  style: GoogleFonts.lato(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${ratingVal.toStringAsFixed(1)}/10',
-                    style: GoogleFonts.lato(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.68),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.star_rounded,
+                      color: AppColors.ratingStar,
+                      size: 15,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Text(
+                      '${ratingVal.toStringAsFixed(1)}/10',
+                      style: GoogleFonts.lato(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            for (final g in widget.anime.genres.take(2))
-              GenreChip(label: AppLocalizations.displayGenre(g)),
-          ],
-        ),
-        const SizedBox(height: 14),
-        if (logoUrl.isNotEmpty)
+              for (final g in widget.anime.genres.take(2))
+                GenreChip(label: AppLocalizations.displayGenre(g)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (logoUrl.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxHeight: 76,
+                maxWidth: 270,
+              ),
+              child: Image.network(
+                logoUrl,
+                height: 76,
+                cacheWidth: 600,
+                fit: BoxFit.contain,
+                alignment: Alignment.centerLeft,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_logoLoadError) {
+                      setState(() => _logoLoadError = true);
+                    }
+                  });
+                  return _buildMobileFallbackTitle();
+                },
+              ),
+            )
+          else
+            _buildMobileFallbackTitle(),
+          const SizedBox(height: 12),
           ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxHeight: 76,
-              maxWidth: 270,
-            ),
-            child: Image.network(
-              logoUrl,
-              height: 76,
-              cacheWidth: 600,
-              fit: BoxFit.contain,
-              alignment: Alignment.centerLeft,
-              filterQuality: FilterQuality.medium,
-              errorBuilder: (_, __, ___) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && !_logoLoadError) {
-                    setState(() => _logoLoadError = true);
-                  }
-                });
-                return _buildMobileFallbackTitle();
-              },
-            ),
-          )
-        else
-          _buildMobileFallbackTitle(),
-        const SizedBox(height: 12),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Text(
-            synopsisText,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.lato(
-              color: Colors.white.withValues(alpha: 0.84),
-              fontSize: 13,
-              fontWeight: FontWeight.w400,
-              height: 1.45,
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Text(
+              synopsisText,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.lato(
+                color: Colors.white.withValues(alpha: 0.84),
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
+                height: 1.45,
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: PremiumBounceButton(
-                onTap: widget.onWatch ?? () {},
-                child: Container(
-                  height: 48,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF910029),
-                    borderRadius: BorderRadius.circular(999),
-                    boxShadow: [
-                      BoxShadow(
-                        color:
-                            const Color(0xFF910029).withValues(alpha: 0.45),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.play_arrow_rounded,
-                        size: 22,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          AppLocalizations.t('btn_watch'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.montserrat(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.1,
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: PremiumBounceButton(
+                  onTap: widget.onWatch ?? () {},
+                  child: Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF910029),
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF910029).withValues(alpha: 0.45),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 22,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            AppLocalizations.t('btn_watch'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.montserrat(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.1,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            ValueListenableBuilder<List<AnimeModel>>(
-              valueListenable: savedAnimeNotifier,
-              builder: (context, _, __) {
-                final bool isSaved = BookmarkManager.isSaved(widget.anime.id);
-                return Semantics(
-                  button: true,
-                  label: isSaved
-                      ? AppLocalizations.t('btn_saved')
-                      : AppLocalizations.t('btn_save'),
-                  child: Tooltip(
-                    message: isSaved
+              const SizedBox(width: 12),
+              ValueListenableBuilder<List<AnimeModel>>(
+                valueListenable: savedAnimeNotifier,
+                builder: (context, _, __) {
+                  final bool isSaved = BookmarkManager.isSaved(widget.anime.id);
+                  return Semantics(
+                    button: true,
+                    label: isSaved
                         ? AppLocalizations.t('btn_saved')
                         : AppLocalizations.t('btn_save'),
-                    child: PremiumBounceButton(
-                      onTap: () => BookmarkManager.toggleSave(widget.anime),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF141418),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: isSaved
-                                ? const Color(0xFF910029)
-                                : Colors.white24,
-                            width: 1,
+                    child: Tooltip(
+                      message: isSaved
+                          ? AppLocalizations.t('btn_saved')
+                          : AppLocalizations.t('btn_save'),
+                      child: PremiumBounceButton(
+                        onTap: () => BookmarkManager.toggleSave(widget.anime),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF141418),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: isSaved
+                                  ? const Color(0xFF910029)
+                                  : Colors.white24,
+                              width: 1,
+                            ),
                           ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          isSaved
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
-                          size: 22,
-                          color: isSaved
-                              ? const Color(0xFF910029)
-                              : Colors.white,
+                          alignment: Alignment.center,
+                          child: AnimatedBookmarkIcon(
+                            isSaved: isSaved,
+                            size: 22,
+                            savedColor: const Color(0xFF910029),
+                            unsavedColor: Colors.white,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -860,7 +889,8 @@ class _HeroBannerState extends State<HeroBanner> {
         width: double.infinity,
         decoration: BoxDecoration(
           color: const Color(0xFF141418),
-          borderRadius: isMobile ? BorderRadius.zero : BorderRadius.circular(12),
+          borderRadius:
+              isMobile ? BorderRadius.zero : BorderRadius.circular(12),
           border: Border.all(
             color: Colors.white.withValues(alpha: 0.16),
             width: 1,

@@ -21,6 +21,7 @@ import '../widgets/category_overlay.dart';
 import '../widgets/mascot_empty_state.dart';
 import '../widgets/popular_card.dart';
 import '../widgets/premium_bounce_button.dart';
+import '../widgets/screen_skeletons.dart';
 import '../widgets/shimmer_skeleton.dart';
 import '../widgets/ui_state_widgets.dart';
 import 'anime_detail_screen.dart';
@@ -71,7 +72,8 @@ class _SearchScreenState extends State<SearchScreen> {
   int? _selectedYear; // > 0 нақты жыл, -1 == "Older"
   _PopularSortMode _sortMode = _PopularSortMode.popularity;
   CategoryQuickFilter? _activeQuickPreset;
-  String? _selectedAlphabetLetter; // null == "Барлығы", "#" == сан/белгі, "A".."Z"
+  String?
+      _selectedAlphabetLetter; // null == "Барлығы", "#" == сан/белгі, "A".."Z"
 
   static const String _kAlphaAllToken = '__ALL__';
 
@@ -553,7 +555,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                   borderRadius: BorderRadius.circular(10),
                                   border: Border.all(
                                     color: activeCount > 0
-                                        ? AppColors.accent.withValues(alpha: 0.5)
+                                        ? AppColors.accent
+                                            .withValues(alpha: 0.5)
                                         : colors.border,
                                     width: 1,
                                   ),
@@ -722,8 +725,7 @@ class _SearchScreenState extends State<SearchScreen> {
                                   'NOT_YET_RELEASED',
                                 ),
                                 icon: Icons.schedule_rounded,
-                                selected:
-                                    _selectedStatus == 'NOT_YET_RELEASED',
+                                selected: _selectedStatus == 'NOT_YET_RELEASED',
                                 colors: colors,
                                 onSelected: () => updateFilter(
                                   () => _selectedStatus = 'NOT_YET_RELEASED',
@@ -762,8 +764,7 @@ class _SearchScreenState extends State<SearchScreen> {
                                 );
                               }),
                               _buildChoiceChip(
-                                label:
-                                    AppLocalizations.t('filter_older_years'),
+                                label: AppLocalizations.t('filter_older_years'),
                                 icon: Icons.history_rounded,
                                 selected: _selectedYear == -1,
                                 colors: colors,
@@ -1200,9 +1201,8 @@ class _SearchScreenState extends State<SearchScreen> {
           russianTitle: anime.targetRussianTitle,
           episodeNumber: 1,
           episodeTitle: AppLocalizations.tp('episode_item_title', {'num': '1'}),
-          thumbnailUrl: anime.bannerUrl.isNotEmpty
-              ? anime.bannerUrl
-              : anime.posterUrl,
+          thumbnailUrl:
+              anime.bannerUrl.isNotEmpty ? anime.bannerUrl : anime.posterUrl,
         ),
       ),
     );
@@ -1414,9 +1414,8 @@ class _SearchScreenState extends State<SearchScreen> {
                   builder: (context) {
                     final bool isAlphaMode =
                         _sortMode == _PopularSortMode.alphabetical;
-                    final double effectiveHeaderW = isAlphaMode
-                        ? math.min(screenW, 1080.0)
-                        : screenW;
+                    final double effectiveHeaderW =
+                        isAlphaMode ? math.min(screenW, 1080.0) : screenW;
                     final Widget headerInner = Padding(
                       padding: EdgeInsets.fromLTRB(
                         hPad,
@@ -1457,274 +1456,288 @@ class _SearchScreenState extends State<SearchScreen> {
                                         ),
                                       ),
                                     ),
-                                if (_activeQuery.isNotEmpty) ...[
-                                  const SizedBox(width: 14),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF910029)
-                                          .withValues(alpha: 0.22),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: const Color(0xFF910029),
-                                        width: 1,
+                                    if (_activeQuery.isNotEmpty) ...[
+                                      const SizedBox(width: 14),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF910029)
+                                              .withValues(alpha: 0.22),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          border: Border.all(
+                                            color: const Color(0xFF910029),
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '«$_activeQuery»',
+                                              style: GoogleFonts.lato(
+                                                color: Colors.white,
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            GestureDetector(
+                                              onTap: () {
+                                                _debounceTimer?.cancel();
+                                                _searchController.clear();
+                                                MainShell
+                                                    .desktopSearchQueryNotifier
+                                                    .value = null;
+                                                _triggerFreshSearch(
+                                                  queryOverride: '',
+                                                );
+                                              },
+                                              child: const Icon(
+                                                Icons.close_rounded,
+                                                color: Colors.white,
+                                                size: 15,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  // 1. «≡ Сұрыптау»
+                                  PopupMenuButton<_PopularSortMode>(
+                                    initialValue: _sortMode,
+                                    color: const Color(0xFF141418),
+                                    surfaceTintColor: Colors.transparent,
+                                    elevation: 14,
+                                    offset: const Offset(0, 44),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                      side: BorderSide(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.14),
                                       ),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          '«$_activeQuery»',
-                                          style: GoogleFonts.lato(
-                                            color: Colors.white,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w700,
+                                    onSelected: (mode) {
+                                      if (_sortMode == mode) return;
+                                      setState(() {
+                                        _sortMode = mode;
+                                        if (mode !=
+                                            _PopularSortMode.alphabetical) {
+                                          _selectedAlphabetLetter = null;
+                                          if (_activeQuickPreset ==
+                                              CategoryQuickFilter
+                                                  .allAlphabetical) {
+                                            _activeQuickPreset = null;
+                                          }
+                                        }
+                                      });
+                                    },
+                                    itemBuilder: (ctx) => [
+                                      for (final mode
+                                          in _PopularSortMode.values)
+                                        PopupMenuItem<_PopularSortMode>(
+                                          value: mode,
+                                          height: 42,
+                                          child: Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 18,
+                                                child: _sortMode == mode
+                                                    ? const Icon(
+                                                        Icons.check_rounded,
+                                                        color:
+                                                            Color(0xFF910029),
+                                                        size: 18,
+                                                      )
+                                                    : null,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                _sortModeLabel(mode),
+                                                style: GoogleFonts.lato(
+                                                  color: _sortMode == mode
+                                                      ? Colors.white
+                                                      : Colors.white.withValues(
+                                                          alpha: 0.78),
+                                                  fontSize: 13.5,
+                                                  fontWeight: _sortMode == mode
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        const SizedBox(width: 6),
-                                        GestureDetector(
-                                          onTap: () {
-                                            _debounceTimer?.cancel();
-                                            _searchController.clear();
-                                            MainShell.desktopSearchQueryNotifier
-                                                .value = null;
-                                            _triggerFreshSearch(
-                                              queryOverride: '',
-                                            );
-                                          },
-                                          child: const Icon(
-                                            Icons.close_rounded,
-                                            color: Colors.white,
-                                            size: 15,
-                                          ),
+                                    ],
+                                    child: Container(
+                                      height: 40,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.06),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.14),
+                                          width: 1,
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // 1. «≡ Сұрыптау»
-                              PopupMenuButton<_PopularSortMode>(
-                                initialValue: _sortMode,
-                                color: const Color(0xFF141418),
-                                surfaceTintColor: Colors.transparent,
-                                elevation: 14,
-                                offset: const Offset(0, 44),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  side: BorderSide(
-                                    color: Colors.white.withValues(alpha: 0.14),
-                                  ),
-                                ),
-                                onSelected: (mode) {
-                                  if (_sortMode == mode) return;
-                                  setState(() {
-                                    _sortMode = mode;
-                                    if (mode != _PopularSortMode.alphabetical) {
-                                      _selectedAlphabetLetter = null;
-                                      if (_activeQuickPreset ==
-                                          CategoryQuickFilter.allAlphabetical) {
-                                        _activeQuickPreset = null;
-                                      }
-                                    }
-                                  });
-                                },
-                                itemBuilder: (ctx) => [
-                                  for (final mode in _PopularSortMode.values)
-                                    PopupMenuItem<_PopularSortMode>(
-                                      value: mode,
-                                      height: 42,
+                                      ),
                                       child: Row(
+                                        mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          SizedBox(
-                                            width: 18,
-                                            child: _sortMode == mode
-                                                ? const Icon(
-                                                    Icons.check_rounded,
-                                                    color: Color(0xFF910029),
-                                                    size: 18,
-                                                  )
-                                                : null,
+                                          const Icon(
+                                            Icons.sort_rounded,
+                                            color: Colors.white,
+                                            size: 18,
                                           ),
                                           const SizedBox(width: 8),
                                           Text(
-                                            _sortModeLabel(mode),
-                                            style: GoogleFonts.lato(
-                                              color: _sortMode == mode
-                                                  ? Colors.white
-                                                  : Colors.white
-                                                      .withValues(alpha: 0.78),
-                                              fontSize: 13.5,
-                                              fontWeight: _sortMode == mode
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
+                                            _sortMode ==
+                                                    _PopularSortMode.popularity
+                                                ? AppLocalizations.t(
+                                                    'sort_label')
+                                                : _sortModeLabel(_sortMode),
+                                            style: GoogleFonts.montserrat(
+                                              color: Colors.white,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.3,
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
-                                ],
-                                child: Container(
-                                  height: 40,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.06),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.14),
-                                      width: 1,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.sort_rounded,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        _sortMode == _PopularSortMode.popularity
-                                            ? AppLocalizations.t('sort_label')
-                                            : _sortModeLabel(_sortMode),
-                                        style: GoogleFonts.montserrat(
-                                          color: Colors.white,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.3,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
 
-                              const SizedBox(width: 10),
+                                  const SizedBox(width: 10),
 
-                              // 2. «⚙ Фильтр» (оң жақ жиекте қалқымалы мөлдір dropdown)
-                              OverlayPortal(
-                                controller: _filterOverlayController,
-                                overlayChildBuilder: (overlayCtx) {
-                                  return CompositedTransformFollower(
-                                    link: _filterLayerLink,
-                                    showWhenUnlinked: false,
-                                    targetAnchor: Alignment.bottomRight,
-                                    followerAnchor: Alignment.topRight,
-                                    offset: const Offset(0, 8),
-                                    child: Align(
-                                      alignment: Alignment.topRight,
-                                      child: TapRegion(
-                                        groupId: _filterTapRegionGroupId,
-                                        onTapOutside: (_) =>
-                                            _closeFilterPopover(),
-                                        child: Material(
-                                          color: Colors.transparent,
-                                          child:
-                                              _buildWideFilterDropdownPanel(),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                                child: TapRegion(
-                                  groupId: _filterTapRegionGroupId,
-                                  child: CompositedTransformTarget(
-                                    link: _filterLayerLink,
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.click,
-                                      child: GestureDetector(
-                                        onTap: _toggleFilterPopover,
-                                        child: AnimatedContainer(
-                                          duration:
-                                              const Duration(milliseconds: 180),
-                                          height: 40,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: _isFilterPopoverOpen ||
-                                                    activeFilters > 0
-                                                ? const Color(0xFF910029)
-                                                    .withValues(alpha: 0.22)
-                                                : Colors.white
-                                                    .withValues(alpha: 0.06),
-                                            borderRadius:
-                                                BorderRadius.circular(6),
-                                            border: Border.all(
-                                              color: _isFilterPopoverOpen ||
-                                                      activeFilters > 0
-                                                  ? const Color(0xFF910029)
-                                                  : Colors.white
-                                                      .withValues(alpha: 0.14),
-                                              width: 1,
+                                  // 2. «⚙ Фильтр» (оң жақ жиекте қалқымалы мөлдір dropdown)
+                                  OverlayPortal(
+                                    controller: _filterOverlayController,
+                                    overlayChildBuilder: (overlayCtx) {
+                                      return CompositedTransformFollower(
+                                        link: _filterLayerLink,
+                                        showWhenUnlinked: false,
+                                        targetAnchor: Alignment.bottomRight,
+                                        followerAnchor: Alignment.topRight,
+                                        offset: const Offset(0, 8),
+                                        child: Align(
+                                          alignment: Alignment.topRight,
+                                          child: TapRegion(
+                                            groupId: _filterTapRegionGroupId,
+                                            onTapOutside: (_) =>
+                                                _closeFilterPopover(),
+                                            child: Material(
+                                              color: Colors.transparent,
+                                              child:
+                                                  _buildWideFilterDropdownPanel(),
                                             ),
                                           ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.tune_rounded,
-                                                color: Colors.white,
-                                                size: 18,
+                                        ),
+                                      );
+                                    },
+                                    child: TapRegion(
+                                      groupId: _filterTapRegionGroupId,
+                                      child: CompositedTransformTarget(
+                                        link: _filterLayerLink,
+                                        child: MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          child: GestureDetector(
+                                            onTap: _toggleFilterPopover,
+                                            child: AnimatedContainer(
+                                              duration: const Duration(
+                                                  milliseconds: 180),
+                                              height: 40,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 14,
                                               ),
-                                              const SizedBox(width: 8),
-                                              Text(
-                                                AppLocalizations.t(
-                                                  'filter_label',
-                                                ),
-                                                style: GoogleFonts.montserrat(
-                                                  color: Colors.white,
-                                                  fontSize: 12.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: 0.3,
+                                              decoration: BoxDecoration(
+                                                color: _isFilterPopoverOpen ||
+                                                        activeFilters > 0
+                                                    ? const Color(0xFF910029)
+                                                        .withValues(alpha: 0.22)
+                                                    : Colors.white.withValues(
+                                                        alpha: 0.06),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: _isFilterPopoverOpen ||
+                                                          activeFilters > 0
+                                                      ? const Color(0xFF910029)
+                                                      : Colors.white.withValues(
+                                                          alpha: 0.14),
+                                                  width: 1,
                                                 ),
                                               ),
-                                              if (activeFilters > 0) ...[
-                                                const SizedBox(width: 7),
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.tune_rounded,
+                                                    color: Colors.white,
+                                                    size: 18,
                                                   ),
-                                                  decoration:
-                                                      const BoxDecoration(
-                                                    color: Color(0xFF910029),
-                                                    shape: BoxShape.circle,
-                                                  ),
-                                                  child: Text(
-                                                    '$activeFilters',
-                                                    style: GoogleFonts.lato(
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    AppLocalizations.t(
+                                                      'filter_label',
+                                                    ),
+                                                    style:
+                                                        GoogleFonts.montserrat(
                                                       color: Colors.white,
-                                                      fontSize: 11,
+                                                      fontSize: 12.5,
                                                       fontWeight:
-                                                          FontWeight.w800,
+                                                          FontWeight.w700,
+                                                      letterSpacing: 0.3,
                                                     ),
                                                   ),
-                                                ),
-                                              ],
-                                            ],
+                                                  if (activeFilters > 0) ...[
+                                                    const SizedBox(width: 7),
+                                                    Container(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2,
+                                                      ),
+                                                      decoration:
+                                                          const BoxDecoration(
+                                                        color:
+                                                            Color(0xFF910029),
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                      child: Text(
+                                                        '$activeFilters',
+                                                        style: GoogleFonts.lato(
+                                                          color: Colors.white,
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ),
-                            ],
-                          ),
                             ],
                           ),
                         ],
@@ -1748,15 +1761,29 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
 
               if (_isLoading)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: AppLoadingState(),
+                SliverToBoxAdapter(
+                  child: _sortMode == _PopularSortMode.alphabetical
+                      ? AlphabeticalCatalogSkeleton(
+                          isDesktop: true,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: hPad,
+                            vertical: 16,
+                          ),
+                        )
+                      : PosterGridSkeleton(
+                          isDesktop: true,
+                          shrinkWrap: true,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: hPad,
+                            vertical: 16,
+                          ),
+                        ),
                 )
               else if (_errorMessage != null && items.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: MascotEmptyState(
-                    assetPath: 'assets/images/empty_error.gif',
+                    assetPath: 'assets/images/empty_error.webp',
                     fallbackIcon: Icons.wifi_off_rounded,
                     title: getLocalizedErrorMessage(
                       mapExceptionToErrorType(_errorMessage),
@@ -1770,7 +1797,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   hasScrollBody: false,
                   child: _selectedAlphabetLetter != null
                       ? MascotEmptyState(
-                          assetPath: 'assets/images/empty_search.gif',
+                          assetPath: 'assets/images/empty_search.webp',
                           fallbackIcon: Icons.search_off_rounded,
                           title: AppLocalizations.tp(
                             'alpha_empty_title',
@@ -2051,9 +2078,23 @@ class _SearchScreenState extends State<SearchScreen> {
 
             // 2. Негізгі экран күйлері
             if (_isLoading)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: AppLoadingState(),
+              SliverToBoxAdapter(
+                child: _sortMode == _PopularSortMode.alphabetical
+                    ? AlphabeticalCatalogSkeleton(
+                        isDesktop: false,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: hPad,
+                          vertical: 12,
+                        ),
+                      )
+                    : PosterGridSkeleton(
+                        isDesktop: false,
+                        shrinkWrap: true,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: hPad,
+                          vertical: 12,
+                        ),
+                      ),
               )
             else if (_errorMessage != null && mobileItems.isEmpty)
               SliverFillRemaining(
@@ -2061,7 +2102,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 100),
                   child: MascotEmptyState(
-                    assetPath: 'assets/images/empty_error.gif',
+                    assetPath: 'assets/images/empty_error.webp',
                     fallbackIcon: Icons.wifi_off_rounded,
                     title: getLocalizedErrorMessage(
                       mapExceptionToErrorType(_errorMessage),
@@ -2078,7 +2119,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   padding: const EdgeInsets.only(bottom: 100),
                   child: _selectedAlphabetLetter != null
                       ? MascotEmptyState(
-                          assetPath: 'assets/images/empty_search.gif',
+                          assetPath: 'assets/images/empty_search.webp',
                           fallbackIcon: Icons.search_off_rounded,
                           title: AppLocalizations.tp(
                             'alpha_empty_title',
@@ -2185,7 +2226,8 @@ class _SearchScreenState extends State<SearchScreen> {
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: AppColors.accent.withValues(alpha: 0.45),
+                                  color:
+                                      AppColors.accent.withValues(alpha: 0.45),
                                   blurRadius: 16,
                                   offset: const Offset(0, 6),
                                 ),
@@ -2228,16 +2270,12 @@ class _SearchScreenState extends State<SearchScreen> {
     final double bottomPad = isMobile ? 120 : 48;
     if (_isLoadingMore) {
       return Padding(
-        padding: EdgeInsets.only(top: 20, bottom: bottomPad),
-        child: const Center(
-          child: SizedBox(
-            width: 28,
-            height: 28,
-            child: CircularProgressIndicator(
-              color: AppColors.accent,
-              strokeWidth: 2.8,
-            ),
-          ),
+        padding: EdgeInsets.only(top: 16, bottom: bottomPad),
+        child: PosterGridSkeleton(
+          isDesktop: !isMobile,
+          shrinkWrap: true,
+          itemCount: isMobile ? 2 : 5,
+          padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 48),
         ),
       );
     }
@@ -2289,7 +2327,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _buildEmptyResultsState(AppPalette colors) {
     if (_activeFilterCount > 0) {
       return MascotEmptyState(
-        assetPath: 'assets/images/empty_search.gif',
+        assetPath: 'assets/images/empty_search.webp',
         fallbackIcon: Icons.filter_alt_off_rounded,
         title: AppLocalizations.t('search_empty_title'),
         subtitle: AppLocalizations.t('search_empty_filters'),
@@ -2308,7 +2346,7 @@ class _SearchScreenState extends State<SearchScreen> {
         : null;
 
     return MascotEmptyState(
-      assetPath: 'assets/images/empty_search.gif',
+      assetPath: 'assets/images/empty_search.webp',
       fallbackIcon: Icons.search_off_rounded,
       title: AppLocalizations.t('search_empty_title'),
       subtitle: description,
@@ -2717,7 +2755,8 @@ class _PinnedSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    final bool isPinned = shrinkOffset > 0 || showBottomBorder || overlapsContent;
+    final bool isPinned =
+        shrinkOffset > 0 || showBottomBorder || overlapsContent;
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
@@ -2796,8 +2835,9 @@ class _AlphabeticalBannerCardState extends State<_AlphabeticalBannerCard> {
   Widget build(BuildContext context) {
     final anime = widget.anime;
     final String imageUrl = _resolveBannerUrl(anime);
-    final String synopsis = anime.synopsis.trim().isNotEmpty
-        ? anime.synopsis.trim()
+    final String rawDesc = anime.displayDescription().trim();
+    final String synopsis = rawDesc.isNotEmpty
+        ? rawDesc
         : (anime.genres.isNotEmpty
             ? anime.genres.map(AppLocalizations.displayGenre).join(' • ')
             : anime.displayTitle());

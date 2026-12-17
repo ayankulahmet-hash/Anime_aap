@@ -1,4 +1,6 @@
 import '../core/localization/app_localizations.dart';
+import '../core/localization/locale_provider.dart';
+import '../data/russian_title_cache.dart';
 
 /// AniList streamingEpisode элементі
 class StreamingEpisodeInfo {
@@ -180,6 +182,8 @@ class FranchiseItem {
   final int episodesCount;
   final int duration;
   final double? rating;
+  final String posterUrl;
+  final String bannerImage;
 
   const FranchiseItem({
     required this.anilistId,
@@ -196,10 +200,34 @@ class FranchiseItem {
     this.episodesCount = 1,
     this.duration = 24,
     this.rating,
+    this.posterUrl = '',
+    this.bannerImage = '',
   });
 
   bool get isMovie =>
       type.toUpperCase() == 'MOVIE' || format.toUpperCase() == 'MOVIE';
+
+  bool get isSideStory => type.toUpperCase() == 'SIDE_STORY';
+
+  AnimeModel toAnimeModel({List<String> fallbackGenres = const []}) {
+    final String bestTitle = englishTitle.trim().isNotEmpty
+        ? englishTitle.trim()
+        : (title.trim().isNotEmpty ? title.trim() : romajiTitle.trim());
+    return AnimeModel(
+      id: '$anilistId',
+      title: bestTitle,
+      englishTitle: englishTitle.trim().isNotEmpty ? englishTitle.trim() : bestTitle,
+      romajiTitle: romajiTitle.trim().isNotEmpty ? romajiTitle.trim() : bestTitle,
+      posterUrl: posterUrl,
+      coverUrl: bannerImage.isNotEmpty ? bannerImage : posterUrl,
+      rating: rating ?? 8.0,
+      year: year,
+      format: format,
+      episodes: '$episodesCount',
+      computedEpisodes: episodesCount,
+      genres: fallbackGenres,
+    );
+  }
 
   static FranchiseItem? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -239,6 +267,9 @@ class FranchiseItem {
           ? (raw['duration'] as num).toInt()
           : (type == 'MOVIE' ? 105 : 24),
       rating: (raw['rating'] is num) ? (raw['rating'] as num).toDouble() : null,
+      posterUrl: (raw['posterUrl'] ?? raw['poster_url'] ?? '').toString().trim(),
+      bannerImage:
+          (raw['bannerImage'] ?? raw['backdropUrl'] ?? '').toString().trim(),
     );
   }
 
@@ -257,6 +288,8 @@ class FranchiseItem {
         'episodesCount': episodesCount,
         'duration': duration,
         if (rating != null) 'rating': rating,
+        if (posterUrl.isNotEmpty) 'posterUrl': posterUrl,
+        if (bannerImage.isNotEmpty) 'bannerImage': bannerImage,
       };
 }
 
@@ -318,6 +351,8 @@ class AnimeModel {
   final String? titleNative;
   final String? titleRu;
   final String? titleKk;
+  final String? descriptionRu;
+  final String? descriptionKk;
   final List<String> synonyms;
   final String posterUrl;
   final String coverUrl;
@@ -349,6 +384,8 @@ class AnimeModel {
     this.titleNative,
     this.titleRu,
     this.titleKk,
+    this.descriptionRu,
+    this.descriptionKk,
     this.synonyms = const [],
     String? posterUrl,
     String? coverUrl,
@@ -384,12 +421,73 @@ class AnimeModel {
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  /// Көрсетуге арналған таза түпнұсқа атау (`english ?? romaji`).
+  static final RegExp _cjkRegex = RegExp(r'[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF]');
+
+  static String? _nonCjk(String? val) {
+    final clean = _nonEmpty(val);
+    if (clean == null) return null;
+    return _cjkRegex.hasMatch(clean) ? null : clean;
+  }
+
+  /// Тілге сай экранда көрсетілетін атау (ішкі `englishTitle`/`romajiTitle` өзгермейді).
+  /// - `kk`: `titleKk` -> RAM кэш -> `titleRu` -> `englishTitle` -> `romajiTitle` -> `title`
+  /// - `ru`: `titleRu` -> RAM кэш -> `englishTitle` -> `romajiTitle` -> `title`
+  /// - `en`: `englishTitle` -> `romajiTitle` -> `title`
+  /// Жапон иероглифтері резерв ретінде шықпауы үшін `englishTitle` / `romajiTitle` басым болады.
   String displayTitle([String? langCode]) {
-    final String? en = _nonEmpty(titleEn) ?? _nonEmpty(englishTitle);
-    final String? romaji = _nonEmpty(titleRomaji) ?? _nonEmpty(romajiTitle);
-    final String fallback = _nonEmpty(title) ?? '';
-    return en ?? romaji ?? fallback;
+    final String lang =
+        (langCode ?? localeNotifier.currentLanguage).trim().toLowerCase();
+    final String? en = _nonCjk(titleEn) ?? _nonCjk(englishTitle);
+    final String? romaji = _nonCjk(titleRomaji) ?? _nonCjk(romajiTitle);
+    final String fallback =
+        en ?? romaji ?? _nonCjk(title) ?? _nonEmpty(title) ?? '';
+    final int? numericId = int.tryParse(id);
+
+    if (lang == 'kk') {
+      return _nonCjk(titleKk) ??
+          _nonCjk(RussianTitleCache.getDisplay('kk', 'anime:$id:title')) ??
+          _nonCjk(titleRu) ??
+          _nonCjk(RussianTitleCache.getDisplay('ru', 'anime:$id:title')) ??
+          (numericId != null ? _nonCjk(RussianTitleCache.get(numericId)) : null) ??
+          fallback;
+    }
+    if (lang == 'ru') {
+      return _nonCjk(titleRu) ??
+          _nonCjk(RussianTitleCache.getDisplay('ru', 'anime:$id:title')) ??
+          (numericId != null ? _nonCjk(RussianTitleCache.get(numericId)) : null) ??
+          fallback;
+    }
+    return fallback;
+  }
+
+  /// Тілге сай экранда көрсетілетін сипаттама (ішкі `synopsis` өзгермейді).
+  String displayDescription([String? langCode]) {
+    final String lang =
+        (langCode ?? localeNotifier.currentLanguage).trim().toLowerCase();
+    if (lang == 'kk') {
+      return _nonEmpty(descriptionKk) ??
+          _nonEmpty(RussianTitleCache.getDisplay('kk', 'anime:$id:desc')) ??
+          _nonEmpty(descriptionRu) ??
+          _nonEmpty(RussianTitleCache.getDisplay('ru', 'anime:$id:desc')) ??
+          synopsis;
+    }
+    if (lang == 'ru') {
+      return _nonEmpty(descriptionRu) ??
+          _nonEmpty(RussianTitleCache.getDisplay('ru', 'anime:$id:desc')) ??
+          synopsis;
+    }
+    return synopsis;
+  }
+
+  /// Негізгі аударылған атаудың астында көрсетілетін халықаралық атау (`English` / `Romaji`).
+  /// Егер көрсетіліп тұрған атаумен бірдей болса, `null` қайтарады.
+  String? internationalSubtitle([String? langCode]) {
+    final String shown = displayTitle(langCode).trim().toLowerCase();
+    final String? intl =
+        _nonEmpty(titleEn) ?? _nonEmpty(englishTitle) ?? _nonEmpty(romajiTitle);
+    if (intl == null) return null;
+    if (intl.trim().toLowerCase() == shown) return null;
+    return intl;
   }
 
   String get localizedTitle => displayTitle();
@@ -529,6 +627,12 @@ class AnimeModel {
     final String synopsis = _stripHtml(
       json['description']?.toString() ?? json['synopsis']?.toString(),
     );
+    final String? descriptionRu = _nonEmpty(
+      _stripHtml(json['descriptionRu']?.toString()),
+    );
+    final String? descriptionKk = _nonEmpty(
+      _stripHtml(json['descriptionKk']?.toString()),
+    );
 
     // 7. Episode count logic
     final int computedEp = computeEpisodeCount(json);
@@ -609,6 +713,8 @@ class AnimeModel {
       titleNative: titleNative,
       titleRu: titleRu,
       titleKk: titleKk,
+      descriptionRu: descriptionRu,
+      descriptionKk: descriptionKk,
       synonyms: synonyms,
       posterUrl: posterUrl,
       coverUrl: coverUrl,
@@ -643,6 +749,8 @@ class AnimeModel {
       'titleNative': titleNative,
       'titleRu': titleRu,
       'titleKk': titleKk,
+      if (descriptionRu != null) 'descriptionRu': descriptionRu,
+      if (descriptionKk != null) 'descriptionKk': descriptionKk,
       'synonyms': synonyms,
       'posterUrl': posterUrl,
       'coverUrl': coverUrl,
@@ -676,6 +784,8 @@ class AnimeModel {
     String? titleNative,
     String? titleRu,
     String? titleKk,
+    String? descriptionRu,
+    String? descriptionKk,
     List<String>? synonyms,
     String? posterUrl,
     String? coverUrl,
@@ -711,6 +821,8 @@ class AnimeModel {
       titleNative: titleNative ?? this.titleNative,
       titleRu: titleRu ?? this.titleRu,
       titleKk: titleKk ?? this.titleKk,
+      descriptionRu: descriptionRu ?? this.descriptionRu,
+      descriptionKk: descriptionKk ?? this.descriptionKk,
       synonyms: synonyms ?? this.synonyms,
       posterUrl: posterUrl ?? imageUrl ?? this.posterUrl,
       coverUrl: coverUrl ??
