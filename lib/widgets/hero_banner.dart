@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -178,6 +179,45 @@ class _HeroBannerState extends State<HeroBanner> {
     return const [];
   }
 
+  Widget _buildHeroImageWithProxyFallback({
+    required String url,
+    required int memCacheWidth,
+    required Alignment alignment,
+  }) {
+    final String clean = url.trim().replaceFirst('http://', 'https://');
+    if (clean.isEmpty) {
+      return Container(color: const Color(0xFF0A0A0D));
+    }
+    return CachedNetworkImage(
+      imageUrl: clean,
+      fit: BoxFit.cover,
+      memCacheWidth: memCacheWidth,
+      fadeInDuration: const Duration(milliseconds: 200),
+      filterQuality: FilterQuality.medium,
+      alignment: alignment,
+      placeholder: (context, _) => const PosterShimmerPlaceholder(),
+      errorWidget: (context, _, __) {
+        if (kIsWeb && !clean.contains('/api/image-proxy')) {
+          final String proxyUrl = ApiService.proxiedImageUrl(clean);
+          if (proxyUrl.isNotEmpty) {
+            return CachedNetworkImage(
+              imageUrl: proxyUrl,
+              fit: BoxFit.cover,
+              memCacheWidth: memCacheWidth,
+              fadeInDuration: const Duration(milliseconds: 180),
+              filterQuality: FilterQuality.medium,
+              alignment: alignment,
+              placeholder: (context, _) => const PosterShimmerPlaceholder(),
+              errorWidget: (context, _, __) =>
+                  Container(color: const Color(0xFF0A0A0D)),
+            );
+          }
+        }
+        return Container(color: const Color(0xFF0A0A0D));
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isMobile = PlatformLayout.isMobileLayout(context);
@@ -221,24 +261,14 @@ class _HeroBannerState extends State<HeroBanner> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: backdropUrl.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: backdropUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: (MediaQuery.sizeOf(context).width *
-                              MediaQuery.devicePixelRatioOf(context))
-                          .round()
-                          .clamp(360, 780),
-                      fadeInDuration: const Duration(milliseconds: 200),
-                      filterQuality: FilterQuality.medium,
-                      alignment: const Alignment(0.0, -0.25),
-                      placeholder: (context, url) =>
-                          const PosterShimmerPlaceholder(),
-                      errorWidget: (context, url, error) => Container(
-                        color: const Color(0xFF0A0A0D),
-                      ),
-                    )
-                  : Container(color: const Color(0xFF0A0A0D)),
+              child: _buildHeroImageWithProxyFallback(
+                url: backdropUrl,
+                memCacheWidth: (MediaQuery.sizeOf(context).width *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .round()
+                    .clamp(360, 780),
+                alignment: const Alignment(0.0, -0.25),
+              ),
             ),
             const Positioned.fill(
               child: DecoratedBox(
@@ -325,21 +355,11 @@ class _HeroBannerState extends State<HeroBanner> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: backdropUrl.isNotEmpty
-                ? CachedNetworkImage(
-                    imageUrl: backdropUrl,
-                    fit: BoxFit.cover,
-                    memCacheWidth: 1280,
-                    fadeInDuration: const Duration(milliseconds: 200),
-                    filterQuality: FilterQuality.medium,
-                    alignment: Alignment.centerRight,
-                    placeholder: (context, url) =>
-                        const PosterShimmerPlaceholder(),
-                    errorWidget: (context, url, error) => Container(
-                      color: const Color(0xFF0A0A0D),
-                    ),
-                  )
-                : Container(color: const Color(0xFF0A0A0D)),
+            child: _buildHeroImageWithProxyFallback(
+              url: backdropUrl,
+              memCacheWidth: 1280,
+              alignment: Alignment.centerRight,
+            ),
           ),
           // Сол жақ градиент (0.82 -> transparent) — оң жақтағы кейіпкерлер анық көрінеді
           Positioned.fill(

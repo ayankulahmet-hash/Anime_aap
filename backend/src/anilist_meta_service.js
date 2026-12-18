@@ -127,6 +127,12 @@ function queryAniListImageless(query, variables = {}) {
   return task;
 }
 
+function normalizeHttpsUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s.replace(/^http:\/\//i, 'https://');
+}
+
 function cleanDescription(raw) {
   return String(raw || '')
     .replace(/<[^>]+>/g, ' ')
@@ -169,10 +175,11 @@ function parseAniListMediaNode(m) {
                 : null,
             titleEnglish: String(e.node.title?.english || '').trim(),
             titleRomaji: String(e.node.title?.romaji || '').trim(),
-            posterUrl: String(
+            posterUrl: normalizeHttpsUrl(
               e.node.coverImage?.extraLarge || e.node.coverImage?.large || '',
-            ).trim(),
-            bannerImage: String(e.node.bannerImage || '').trim(),
+            ),
+            posterColor: String(e.node.coverImage?.color || '').trim(),
+            bannerImage: normalizeHttpsUrl(e.node.bannerImage || ''),
           },
         }))
     : [];
@@ -182,8 +189,9 @@ function parseAniListMediaNode(m) {
     idMal: Number(m.idMal || 0) || null,
     titleEnglish: String(m.title?.english || '').trim(),
     titleRomaji: String(m.title?.romaji || '').trim(),
-    posterUrl: String(m.coverImage?.extraLarge || m.coverImage?.large || '').trim(),
-    bannerImage: String(m.bannerImage || '').trim(),
+    posterUrl: normalizeHttpsUrl(m.coverImage?.extraLarge || m.coverImage?.large || ''),
+    posterColor: String(m.coverImage?.color || '').trim(),
+    bannerImage: normalizeHttpsUrl(m.bannerImage || ''),
     description: cleanDescription(m.description),
     averageScore: Number(m.averageScore || 0) || null,
     rating: Number(m.averageScore || 0) > 0 ? Number((Number(m.averageScore) / 10).toFixed(1)) : null,
@@ -236,6 +244,7 @@ async function fetchAniListMediaById(anilistId, { forceRefresh = false } = {}) {
         coverImage {
           extraLarge
           large
+          color
         }
         bannerImage
         description(asHtml: false)
@@ -269,6 +278,7 @@ async function fetchAniListMediaById(anilistId, { forceRefresh = false } = {}) {
               coverImage {
                 extraLarge
                 large
+                color
               }
               bannerImage
               title {
@@ -596,6 +606,7 @@ async function fetchAniListCatalogPage({
           coverImage {
             extraLarge
             large
+            color
           }
           bannerImage
           description(asHtml: false)
@@ -920,7 +931,7 @@ async function fetchAniListMetaForTmdb(tmdbId, { titleHint = '', mediaType = 'tv
         query ($id: Int) {
           Media(id: $id, type: ANIME) {
             id idMal title { romaji english }
-            coverImage { extraLarge large } bannerImage
+            coverImage { extraLarge large color } bannerImage
             description(asHtml: false)
             averageScore popularity status episodes duration seasonYear genres
             nextAiringEpisode { airingAt timeUntilAiring episode }
@@ -935,7 +946,7 @@ async function fetchAniListMetaForTmdb(tmdbId, { titleHint = '', mediaType = 'tv
           Page(perPage: 25) {
             media(id_in: $ids, type: ANIME) {
               id idMal title { romaji english }
-              coverImage { extraLarge large } bannerImage
+              coverImage { extraLarge large color } bannerImage
               description(asHtml: false)
               averageScore popularity status episodes duration seasonYear genres
               nextAiringEpisode { airingAt timeUntilAiring episode }
@@ -952,7 +963,7 @@ async function fetchAniListMetaForTmdb(tmdbId, { titleHint = '', mediaType = 'tv
         query ($search: String) {
           Media(search: $search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
             id idMal title { romaji english }
-            coverImage { extraLarge large } bannerImage
+            coverImage { extraLarge large color } bannerImage
             description(asHtml: false)
             averageScore popularity status episodes duration seasonYear genres
             nextAiringEpisode { airingAt timeUntilAiring episode }
@@ -1002,10 +1013,11 @@ async function fetchAniListMetaForTmdb(tmdbId, { titleHint = '', mediaType = 'tv
             : null,
         titleEnglish: String(primary.title?.english || '').trim(),
         titleRomaji: String(primary.title?.romaji || '').trim(),
-        posterUrl: String(
+        posterUrl: normalizeHttpsUrl(
           primary.coverImage?.extraLarge || primary.coverImage?.large || '',
-        ).trim(),
-        bannerImage: String(primary.bannerImage || '').trim(),
+        ),
+        posterColor: String(primary.coverImage?.color || '').trim(),
+        bannerImage: normalizeHttpsUrl(primary.bannerImage || ''),
         description: cleanDescription(primary.description),
         seasonYear: primary.seasonYear ? String(primary.seasonYear) : '',
         episodes: Number(primary.episodes || 0) || null,
@@ -1033,9 +1045,67 @@ async function fetchAniListMetaForTmdb(tmdbId, { titleHint = '', mediaType = 'tv
   }
 }
 
+const anilistImagesByIdCache = new Map(); // anilistId -> { posterUrl, bannerImage, color, expiresAt }
+
+/**
+ * Batch-fetches AniList coverImage & bannerImage for a list of anilistIds
+ * (used to repair missing/broken Continue Watching posters).
+ */
+async function fetchAniListImagesByIds(anilistIds = []) {
+  const result = new Map();
+  const missing = [];
+  const now = Date.now();
+
+  for (const rawId of Array.isArray(anilistIds) ? anilistIds : []) {
+    const id = Number(rawId || 0);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    const hit = anilistImagesByIdCache.get(id);
+    if (hit && now < hit.expiresAt) {
+      result.set(id, hit);
+    } else if (!missing.includes(id)) {
+      missing.push(id);
+    }
+  }
+
+  if (missing.length > 0) {
+    const query = `
+      query ($ids: [Int]) {
+        Page(perPage: 50) {
+          media(id_in: $ids, type: ANIME) {
+            id
+            coverImage {
+              extraLarge
+              large
+              color
+            }
+            bannerImage
+          }
+        }
+      }
+    `;
+    const resp = await queryAniListImageless(query, { ids: missing.slice(0, 50) });
+    const list = Array.isArray(resp?.data?.Page?.media) ? resp.data.Page.media : [];
+    for (const m of list) {
+      const id = Number(m?.id || 0);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      const entry = {
+        posterUrl: normalizeHttpsUrl(m.coverImage?.extraLarge || m.coverImage?.large || ''),
+        bannerImage: normalizeHttpsUrl(m.bannerImage || ''),
+        color: String(m.coverImage?.color || '').trim(),
+        expiresAt: now + META_TTL_MS,
+      };
+      anilistImagesByIdCache.set(id, entry);
+      result.set(id, entry);
+    }
+  }
+
+  return result;
+}
+
 module.exports = {
   fetchAniListCatalogPage,
   fetchAniListMediaById,
+  fetchAniListImagesByIds,
   buildFranchiseItems,
   resolveTmdbIdForAniListItem,
   fetchAniListMetaForTmdb,

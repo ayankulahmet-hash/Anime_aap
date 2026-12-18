@@ -63,6 +63,7 @@ const {
 } = require('./src/mapping_service');
 const { aggregateEpisodeDubs } = require('./src/aggregator');
 const { fetchAnimeVostEpisode } = require('./src/animevost');
+const { fetchAniListImagesByIds } = require('./src/anilist_meta_service');
 const { fetchAllAnimeEpisodeStream } = require('./src/allanime');
 const { resolveAniLibriaStream } = require('./src/sources/anilibria');
 const { resolveAnimeVostStream } = require('./src/sources/animevost');
@@ -188,7 +189,23 @@ app.use('/public', express.static(path.join(__dirname, 'public')));
 // Flutter Web release static hosting (backend/public/app)
 const WEB_BUILD_DIR = path.join(__dirname, 'public', 'app');
 const WEB_INDEX_HTML = path.join(WEB_BUILD_DIR, 'index.html');
-const webStaticMiddleware = express.static(WEB_BUILD_DIR);
+const WEB_NO_CACHE_FILES = new Set([
+  'index.html',
+  'flutter_bootstrap.js',
+  'flutter_service_worker.js',
+  'version.json',
+  'main.dart.js',
+]);
+const webStaticMiddleware = express.static(WEB_BUILD_DIR, {
+  setHeaders: (res, filePath) => {
+    const baseName = path.basename(filePath).toLowerCase();
+    if (WEB_NO_CACHE_FILES.has(baseName)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+  },
+});
 app.use((req, res, next) => {
   if (
     req.path.startsWith('/api') ||
@@ -841,7 +858,7 @@ app.get('/api/animes/new-releases', async (req, res) => {
             id
             isAdult
             title { romaji english }
-            coverImage { extraLarge large }
+            coverImage { extraLarge large color }
             bannerImage
             episodes
             format
@@ -896,9 +913,13 @@ app.get('/api/animes/new-releases', async (req, res) => {
       const title = englishTitle || romajiTitle || `Anime #${anilistId}`;
       const posterUrl = String(
         media.coverImage?.extraLarge || media.coverImage?.large || '',
-      ).trim();
+      )
+        .trim()
+        .replace(/^http:\/\//i, 'https://');
       // Official horizontal anime banner (bannerImage) -> fallback HD coverImage (never blank episode stills)
-      const backdropUrl = String(media.bannerImage || posterUrl).trim();
+      const backdropUrl = String(media.bannerImage || posterUrl)
+        .trim()
+        .replace(/^http:\/\//i, 'https://');
       const score =
         typeof media.averageScore === 'number' && media.averageScore > 0
           ? Number((media.averageScore / 10).toFixed(1))
@@ -2264,8 +2285,8 @@ async function enrichHistoryPosterUrls(items) {
     }
   } catch (_) {}
 
-  const enriched = [];
-  for (const it of items) {
+  const missingAnilistIds = [];
+  const prelim = items.map((it) => {
     let url = String(it.posterUrl || '').trim().replace(/^http:\/\//i, 'https://');
     if (isBrokenOrLocalPosterUrl(url)) {
       const fromCat = catalogIndex.get(String(it.animeId || ''));
@@ -2273,11 +2294,31 @@ async function enrichHistoryPosterUrls(items) {
         url = fromCat;
       } else {
         url = '';
+        const numId = Number(it.animeId || 0);
+        if (Number.isInteger(numId) && numId > 0 && !missingAnilistIds.includes(numId)) {
+          missingAnilistIds.push(numId);
+        }
       }
     }
-    enriched.push({ ...it, posterUrl: url });
+    return { ...it, posterUrl: url };
+  });
+
+  if (missingAnilistIds.length > 0) {
+    try {
+      const alImgMap = await fetchAniListImagesByIds(missingAnilistIds);
+      for (let i = 0; i < prelim.length; i += 1) {
+        if (!prelim[i].posterUrl) {
+          const hit = alImgMap.get(Number(prelim[i].animeId || 0));
+          const best = String(hit?.bannerImage || hit?.posterUrl || '').trim();
+          if (best) {
+            prelim[i] = { ...prelim[i], posterUrl: best };
+          }
+        }
+      }
+    } catch (_) {}
   }
-  return enriched;
+
+  return prelim;
 }
 
 app.get('/api/history', requireAuth, async (req, res) => {
@@ -3014,6 +3055,9 @@ app.use((req, res, next) => {
     !req.path.startsWith('/public') &&
     fs.existsSync(WEB_INDEX_HTML)
   ) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     return res.sendFile(WEB_INDEX_HTML);
   }
   return next();

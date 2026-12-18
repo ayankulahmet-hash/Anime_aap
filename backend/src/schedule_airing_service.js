@@ -13,6 +13,7 @@ const ARM_BASE = 'https://arm.haglund.dev/api/v2';
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 
 const SCHEDULE_CACHE_PATH = path.join(__dirname, '..', 'data', 'schedule_cache.json');
+const SCHEDULE_SCHEMA_VERSION = 2;
 const SCHEDULE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours RAM + disk TTL
 const NEXT_AIRING_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const ARM_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -149,6 +150,12 @@ async function fetchAnilistImagelessDayEntries(targetDay) {
               english
               romaji
             }
+            coverImage {
+              extraLarge
+              large
+              color
+            }
+            bannerImage
           }
         }
       }
@@ -210,6 +217,12 @@ async function fetchAnilistImagelessDayEntries(targetDay) {
         anilistId: Number(m.id || 0),
         title: String(m.title?.romaji || m.title?.english || '').trim(),
         titleEnglish: String(m.title?.english || m.title?.romaji || '').trim(),
+        posterUrl: String(m.coverImage?.extraLarge || m.coverImage?.large || '')
+          .trim()
+          .replace(/^http:\/\//i, 'https://'),
+        bannerImage: String(m.bannerImage || '')
+          .trim()
+          .replace(/^http:\/\//i, 'https://'),
         score: Number(m.averageScore || 0) > 0 ? Number((Number(m.averageScore) / 10).toFixed(1)) : 0,
         episodes: Number(m.episodes || 0),
         year: String(almatyDate.getUTCFullYear()),
@@ -240,16 +253,23 @@ async function fetchAnilistImagelessDayEntries(targetDay) {
 
 function readDiskScheduleCache() {
   try {
-    if (!fs.existsSync(SCHEDULE_CACHE_PATH)) return {};
+    if (!fs.existsSync(SCHEDULE_CACHE_PATH)) return { _schemaVersion: SCHEDULE_SCHEMA_VERSION };
     const parsed = JSON.parse(fs.readFileSync(SCHEDULE_CACHE_PATH, 'utf8'));
-    if (parsed && typeof parsed === 'object') return parsed;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Number(parsed._schemaVersion || 0) === SCHEDULE_SCHEMA_VERSION
+    ) {
+      return parsed;
+    }
   } catch (_) {}
-  return {};
+  return { _schemaVersion: SCHEDULE_SCHEMA_VERSION };
 }
 
 async function writeDiskScheduleDay(day, items) {
   try {
     const existing = readDiskScheduleCache();
+    existing._schemaVersion = SCHEDULE_SCHEMA_VERSION;
     existing[day] = {
       items,
       updatedAt: Date.now(),
@@ -506,16 +526,27 @@ async function getDaySchedule(dayInput, { forceRefresh = false } = {}) {
           (it) =>
             it &&
             typeof it.posterUrl === 'string' &&
-            it.posterUrl.startsWith(TMDB_IMG_PREFIX),
+            /^https?:\/\//i.test(it.posterUrl),
         )
-        .map((it) => ({
-          ...it,
-          posterUrl: it.posterUrl.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W500}/`),
-          posterThumbUrl: it.posterUrl.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W342}/`),
-          backdropUrl: typeof it.backdropUrl === 'string'
-            ? it.backdropUrl.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W1280}/`)
-            : '',
-        }));
+        .map((it) => {
+          const cleanPoster = it.posterUrl.replace(/^http:\/\//i, 'https://');
+          const cleanBackdrop =
+            typeof it.backdropUrl === 'string'
+              ? it.backdropUrl.replace(/^http:\/\//i, 'https://')
+              : '';
+          return {
+            ...it,
+            posterUrl: cleanPoster.startsWith(TMDB_IMG_PREFIX)
+              ? cleanPoster.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W500}/`)
+              : cleanPoster,
+            posterThumbUrl: cleanPoster.startsWith(TMDB_IMG_PREFIX)
+              ? cleanPoster.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W342}/`)
+              : cleanPoster,
+            backdropUrl: cleanBackdrop.startsWith(TMDB_IMG_PREFIX)
+              ? cleanBackdrop.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\//, `${TMDB_IMG_W1280}/`)
+              : cleanBackdrop || cleanPoster,
+          };
+        });
       if (validDisk.length > 0) {
         dayScheduleCache.set(day, {
           items: validDisk,
@@ -577,41 +608,42 @@ async function getDaySchedule(dayInput, { forceRefresh = false } = {}) {
           if (!mapped?.tmdbId) return null;
 
           const tmdbMeta = await enrichScheduleItemFromTmdb(mapped.tmdbId);
-          if (!tmdbMeta || !tmdbMeta.posterUrl.startsWith(TMDB_IMG_PREFIX)) {
-            return null;
-          }
+          const resolvedPoster = entry.posterUrl || tmdbMeta?.posterUrl || '';
+          if (!resolvedPoster) return null;
+          const resolvedBackdrop =
+            tmdbMeta?.backdropUrl || entry.bannerImage || resolvedPoster;
 
           const almatyTime =
             entry.broadcastTimeAlmatyOverride ||
             convertJstToAlmatyTime(entry.broadcastTimeJst);
           const rating =
-            tmdbMeta.rating > 0
+            tmdbMeta?.rating > 0
               ? tmdbMeta.rating
               : entry.score > 0
                 ? Number(entry.score.toFixed(1))
                 : 7.5;
 
           return {
-            id: String(tmdbMeta.tmdbId),
-            tmdbId: tmdbMeta.tmdbId,
+            id: String(mapped.anilistId || entry.anilistId || tmdbMeta?.tmdbId || ''),
+            tmdbId: tmdbMeta?.tmdbId || mapped.tmdbId || null,
             malId: entry.malId,
             anilistId: mapped.anilistId || entry.anilistId || null,
             mediaType: 'tv',
-            title: tmdbMeta.titleEn || tmdbMeta.titleRu || entry.titleEnglish || entry.title,
-            englishTitle: tmdbMeta.titleEn || entry.titleEnglish || entry.title,
-            romajiTitle: tmdbMeta.originalTitle || entry.title,
-            titleEn: tmdbMeta.titleEn || entry.titleEnglish || entry.title,
-            titleRomaji: tmdbMeta.originalTitle || entry.title,
-            titleRu: tmdbMeta.titleRu || tmdbMeta.titleEn || entry.title,
-            posterUrl: tmdbMeta.posterUrl,
-            coverUrl: tmdbMeta.backdropUrl || '',
-            backdropUrl: tmdbMeta.backdropUrl || '',
+            title: tmdbMeta?.titleEn || tmdbMeta?.titleRu || entry.titleEnglish || entry.title,
+            englishTitle: tmdbMeta?.titleEn || entry.titleEnglish || entry.title,
+            romajiTitle: tmdbMeta?.originalTitle || entry.title,
+            titleEn: tmdbMeta?.titleEn || entry.titleEnglish || entry.title,
+            titleRomaji: tmdbMeta?.originalTitle || entry.title,
+            titleRu: tmdbMeta?.titleRu || tmdbMeta?.titleEn || entry.title,
+            posterUrl: resolvedPoster,
+            coverUrl: resolvedBackdrop,
+            backdropUrl: resolvedBackdrop,
             rating,
-            year: tmdbMeta.year || entry.year,
-            synopsis: tmdbMeta.overview || tmdbMeta.titleRu || entry.title,
-            episodes: String(entry.episodes || tmdbMeta.episodes || 12),
-            computedEpisodes: entry.episodes || tmdbMeta.episodes || 12,
-            genres: tmdbMeta.genres,
+            year: tmdbMeta?.year || entry.year,
+            synopsis: tmdbMeta?.overview || tmdbMeta?.titleRu || entry.title,
+            episodes: String(entry.episodes || tmdbMeta?.episodes || 12),
+            computedEpisodes: entry.episodes || tmdbMeta?.episodes || 12,
+            genres: tmdbMeta?.genres || ['Anime'],
             status: 'RELEASING',
             nextAiring: entry.nextAiring || null,
             format: 'TV',

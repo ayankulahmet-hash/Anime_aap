@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -21,6 +22,7 @@ import '../widgets/continue_watching_card.dart';
 import '../widgets/genre_explorer_section.dart';
 import '../widgets/mascot_empty_state.dart';
 import '../widgets/movies_bento_section.dart';
+import '../widgets/network_poster.dart';
 import '../widgets/popular_card.dart';
 import '../widgets/premium_bounce_button.dart';
 import '../widgets/section_header.dart';
@@ -918,18 +920,12 @@ class _HomeScreenState extends State<HomeScreen> {
               width: isMobile ? 132 : (isSingleDesktop ? 360 : 240),
               child: AspectRatio(
                 aspectRatio: 16 / 9,
-                child: imgUrl.isNotEmpty
-                    ? CachedNetworkImage(
-                        imageUrl: imgUrl,
-                        fit: BoxFit.cover,
-                        memCacheWidth: isMobile ? 320 : 640,
-                        filterQuality: FilterQuality.medium,
-                        placeholder: (_, __) =>
-                            const ColoredBox(color: Color(0xFF141418)),
-                        errorWidget: (_, __, ___) =>
-                            const ColoredBox(color: Color(0xFF141418)),
-                      )
-                    : const ColoredBox(color: Color(0xFF141418)),
+                child: NetworkPoster(
+                  url: imgUrl,
+                  title: item.displayTitle(),
+                  fit: BoxFit.cover,
+                  cacheWidth: isMobile ? 320 : 420,
+                ),
               ),
             ),
             Expanded(
@@ -1081,19 +1077,12 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (imgUrl.isNotEmpty)
-                    CachedNetworkImage(
-                      imageUrl: imgUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 560,
-                      filterQuality: FilterQuality.medium,
-                      placeholder: (_, __) =>
-                          const ColoredBox(color: Color(0xFF141418)),
-                      errorWidget: (_, __, ___) =>
-                          const ColoredBox(color: Color(0xFF141418)),
-                    )
-                  else
-                    const ColoredBox(color: Color(0xFF141418)),
+                  NetworkPoster(
+                    url: imgUrl,
+                    title: item.displayTitle(),
+                    fit: BoxFit.cover,
+                    cacheWidth: 420,
+                  ),
                   Positioned(
                     top: 8,
                     right: 8,
@@ -2387,25 +2376,59 @@ class _HomeScreenState extends State<HomeScreen> {
             .clamp(360, 780)
         : 1280;
 
+    final String cleanHeroUrl =
+        heroImageUrl.trim().replaceFirst('http://', 'https://');
+    final Alignment heroAlign =
+        isMobile ? const Alignment(0.0, -0.25) : Alignment.centerRight;
+
+    Widget buildHeroFallback() {
+      final String initial = anime.displayTitle().trim().isNotEmpty
+          ? anime.displayTitle().trim().characters.first.toUpperCase()
+          : 'あ';
+      return Container(
+        color: const Color(0xFF0A0A0D),
+        alignment: Alignment.center,
+        child: Text(
+          initial,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.14),
+            fontSize: 64,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+    }
+
     return CachedNetworkImage(
-      imageUrl: heroImageUrl,
+      imageUrl: cleanHeroUrl,
       fit: BoxFit.cover,
       memCacheWidth: heroCacheWidth,
       fadeInDuration: const Duration(milliseconds: 200),
       filterQuality: FilterQuality.medium,
-      alignment: isMobile ? const Alignment(0.0, -0.25) : Alignment.centerRight,
+      alignment: heroAlign,
       width: double.infinity,
       height: double.infinity,
       placeholder: (context, url) => const PosterShimmerPlaceholder(),
-      errorWidget: (context, url, error) => Container(
-        color: AppColors.shimmerBase,
-        alignment: Alignment.center,
-        child: const Icon(
-          Icons.broken_image_outlined,
-          color: AppColors.textSecondary,
-          size: 36,
-        ),
-      ),
+      errorWidget: (context, url, error) {
+        if (kIsWeb && !cleanHeroUrl.contains('/api/image-proxy')) {
+          final String proxyUrl = ApiService.proxiedImageUrl(cleanHeroUrl);
+          if (proxyUrl.isNotEmpty) {
+            return CachedNetworkImage(
+              imageUrl: proxyUrl,
+              fit: BoxFit.cover,
+              memCacheWidth: heroCacheWidth,
+              fadeInDuration: const Duration(milliseconds: 180),
+              filterQuality: FilterQuality.medium,
+              alignment: heroAlign,
+              width: double.infinity,
+              height: double.infinity,
+              placeholder: (context, _) => const PosterShimmerPlaceholder(),
+              errorWidget: (context, _, __) => buildHeroFallback(),
+            );
+          }
+        }
+        return buildHeroFallback();
+      },
     );
   }
 

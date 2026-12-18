@@ -12,25 +12,56 @@ class NetworkPoster extends StatelessWidget {
   const NetworkPoster({
     super.key,
     required this.url,
+    this.title,
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
     this.cacheWidth,
   });
 
   final String url;
+  final String? title;
   final BoxFit fit;
   final Alignment alignment;
   final int? cacheWidth;
 
   Widget _buildFallbackPlaceholder(BuildContext context) {
     final palette = AppColors.of(context);
+    final String cleanTitle = (title ?? '').trim();
+    final String initial = cleanTitle.isNotEmpty
+        ? cleanTitle.characters.first.toUpperCase()
+        : 'あ';
     return Container(
-      color: palette.shimmerBase,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            palette.shimmerBase,
+            const Color(0xFF141016),
+          ],
+        ),
+      ),
       alignment: Alignment.center,
-      child: Icon(
-        Icons.movie_outlined,
-        color: palette.secondaryText.withValues(alpha: 0.45),
-        size: 28,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: const Color(0xFF910029).withValues(alpha: 0.18),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: const Color(0xFF910029).withValues(alpha: 0.45),
+            width: 1,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          initial,
+          style: TextStyle(
+            color: palette.primaryText.withValues(alpha: 0.82),
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       ),
     );
   }

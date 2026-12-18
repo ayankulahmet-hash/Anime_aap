@@ -149,10 +149,14 @@ function mapRawAniListMediaToCard(node, fallbackGenre = null) {
   const primaryTitle = titleEn || titleRomaji || `Anime #${anilistId}`;
   const posterUrl = String(
     node.coverImage?.extraLarge || node.coverImage?.large || '',
-  ).trim();
+  )
+    .trim()
+    .replace(/^http:\/\//i, 'https://');
   if (!posterUrl) return null;
 
-  const bannerUrl = String(node.bannerImage || '').trim();
+  const bannerUrl = String(node.bannerImage || '')
+    .trim()
+    .replace(/^http:\/\//i, 'https://');
   const coverUrl = bannerUrl || posterUrl;
   const rawScore = Number(node.averageScore || 0);
   const rating = rawScore > 0 ? Number((rawScore / 10).toFixed(1)) : 7.5;
@@ -245,6 +249,7 @@ async function fetchAniListGenreFallback(rawGenre, { page = 1, perPage = 30 } = 
           coverImage {
             extraLarge
             large
+            color
           }
           bannerImage
           description(asHtml: false)
@@ -602,8 +607,12 @@ async function buildCardFromAniListItem(
     if (!meta) return null; // Enforces strict Japanese Animation Guard!
     // Poster: AniList coverImage.extraLarge primary (NEVER overwritten by TMDB shared poster!)
     const posterUrl = alItem.posterUrl || ensureTmdbUrl(meta.seriesPosterUrl || meta.seasons?.[0]?.posterUrl || '');
-    // 4K Backdrop: 100% TMDB original primary; AniList bannerImage ONLY if TMDB has no backdrop!
-    const backdropUrl = ensureTmdbUrl(meta.wallpapers?.[0] || '') || alItem.bannerImage || '';
+    // Backdrop: TMDB w1280 primary -> AniList bannerImage -> AniList coverImage.extraLarge fallback
+    const backdropUrl =
+      ensureTmdbUrl(meta.wallpapers?.[0] || '') ||
+      alItem.bannerImage ||
+      alItem.posterUrl ||
+      '';
     if (!posterUrl || !backdropUrl) return null;
 
     const titleEn = alItem.titleEnglish || alItem.titleRomaji || meta.titleEn;
@@ -709,7 +718,8 @@ async function buildCardFromAniListItem(
   const titleEn = alItem.titleEnglish || alItem.titleRomaji || tmdbBasic.titleEn;
   const titleRu = tmdbBasic.titleRu || titleEn;
   const posterUrl = alItem.posterUrl || tmdbBasic.posterUrl;
-  const backdropUrl = tmdbBasic.backdropUrl || alItem.bannerImage || '';
+  if (!posterUrl) return null;
+  const backdropUrl = tmdbBasic.backdropUrl || alItem.bannerImage || alItem.posterUrl || '';
   const rating =
     alItem.rating && alItem.rating > 0
       ? alItem.rating
@@ -807,6 +817,7 @@ async function collectUniqueAniListAnimes({
         if (collected.length >= targetCount) break;
         if (s.status !== 'fulfilled' || !s.value) continue;
         const card = s.value;
+        if (!String(card.posterUrl || '').trim()) continue;
         if (shownTmdbIds.has(card.tmdbId) || localSeenTmdb.has(card.tmdbId)) continue;
         const normTitle = normalizeTitleForDedup(card.englishTitle || card.title);
         if (normTitle && shownTitles.has(normTitle)) continue;
@@ -850,6 +861,8 @@ function normalizeCatalogItemImageSizes(item) {
   };
 }
 
+const CATALOG_HOME_SCHEMA_VERSION = 8;
+
 function readDiskHomeCache() {
   try {
     if (!fs.existsSync(CATALOG_CACHE_PATH)) return null;
@@ -858,17 +871,27 @@ function readDiskHomeCache() {
     const parsed = JSON.parse(fs.readFileSync(CATALOG_CACHE_PATH, 'utf8'));
     if (
       parsed &&
-      parsed.schemaVersion === 7 &&
+      parsed.schemaVersion === CATALOG_HOME_SCHEMA_VERSION &&
       Array.isArray(parsed.hero) &&
       parsed.hero.length >= 4 &&
       Array.isArray(parsed.rows)
     ) {
+      const cleanList = (arr) =>
+        Array.isArray(arr)
+          ? arr
+              .map(normalizeCatalogItemImageSizes)
+              .filter((it) => it && String(it.posterUrl || '').trim().length > 0)
+          : [];
       return {
         ...parsed,
-        hero: parsed.hero.map(normalizeCatalogItemImageSizes),
+        hero: cleanList(parsed.hero),
+        popular: cleanList(parsed.popular),
+        topRated: cleanList(parsed.topRated),
+        movies: cleanList(parsed.movies),
+        spotlights: cleanList(parsed.spotlights),
         rows: parsed.rows.map((r) => ({
           ...r,
-          items: Array.isArray(r.items) ? r.items.map(normalizeCatalogItemImageSizes) : [],
+          items: cleanList(r.items),
         })),
       };
     }
@@ -1137,7 +1160,7 @@ async function getHomeCatalog({ forceRefresh = false, lang = 'kk' } = {}) {
     });
 
     const payload = {
-      schemaVersion: 7,
+      schemaVersion: CATALOG_HOME_SCHEMA_VERSION,
       generatedAt: new Date().toISOString(),
       totalUniqueFranchises: shownTmdbIds.size,
       hero,
@@ -1719,8 +1742,8 @@ async function getAnimeCatalogDetail({
           duration: alMedia.duration || (targetMediaType === 'movie' ? 105 : 24),
           // Role 2: Unique AniList coverImage.extraLarge poster + 100% TMDB 4K original backdrop (AniList bannerImage fallback ONLY if TMDB missing)
           posterUrl: alMedia.posterUrl || artwork.posterUrl,
-          coverUrl: artwork.backdropUrl || alMedia.bannerImage || '',
-          backdropUrl: artwork.backdropUrl || alMedia.bannerImage || '',
+          coverUrl: artwork.backdropUrl || alMedia.bannerImage || alMedia.posterUrl || '',
+          backdropUrl: artwork.backdropUrl || alMedia.bannerImage || alMedia.posterUrl || '',
           backdrops: artwork.backdrops || [],
           episodeStillItems: epStillItems,
           episodeStills: epStillItems.map((e) => e.stillUrl).filter(Boolean),
@@ -1868,8 +1891,8 @@ async function getAnimeCatalogDetail({
     displayTitle: loc.displayTitle,
     displayDescription: loc.displayDescription,
     posterUrl: alMeta?.posterUrl || artwork.posterUrl,
-    coverUrl: artwork.backdropUrl || alMeta?.bannerImage || '',
-    backdropUrl: artwork.backdropUrl || alMeta?.bannerImage || '',
+    coverUrl: artwork.backdropUrl || alMeta?.bannerImage || alMeta?.posterUrl || '',
+    backdropUrl: artwork.backdropUrl || alMeta?.bannerImage || alMeta?.posterUrl || '',
     logoUrl: artwork.logoUrl,
     rating,
     anilistRating: alMeta?.rating || null,
