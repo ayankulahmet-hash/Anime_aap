@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -106,8 +107,12 @@ class ContinueWatchingCard extends StatelessWidget {
                           filterQuality: FilterQuality.high,
                           placeholder: (_, __) =>
                               const PosterShimmerPlaceholder(),
-                          errorWidget: (_, __, ___) =>
-                              _buildImageFallback(colors),
+                          errorWidget: (_, __, ___) => _buildProxyOrFallback(
+                            rawThumb: rawThumb,
+                            currentUrl: cardImageUrl,
+                            colors: colors,
+                            memCacheWidth: 560,
+                          ),
                         )
                       else
                         _buildImageFallback(colors),
@@ -466,14 +471,84 @@ class ContinueWatchingCard extends StatelessWidget {
     );
   }
 
+  Widget _buildProxyOrFallback({
+    required String rawThumb,
+    required String currentUrl,
+    required AppPalette colors,
+    required int memCacheWidth,
+  }) {
+    if (kIsWeb && !currentUrl.contains('/api/image-proxy')) {
+      final String proxyUrl = ApiService.proxiedImageUrl(rawThumb);
+      if (proxyUrl.isNotEmpty) {
+        return CachedNetworkImage(
+          imageUrl: proxyUrl,
+          fit: BoxFit.cover,
+          memCacheWidth: memCacheWidth,
+          fadeInDuration: const Duration(milliseconds: 180),
+          filterQuality: FilterQuality.medium,
+          placeholder: (_, __) => const PosterShimmerPlaceholder(),
+          errorWidget: (_, __, ___) => _buildImageFallback(colors),
+        );
+      }
+    }
+    return _buildImageFallback(colors);
+  }
+
   Widget _buildImageFallback(AppPalette colors) {
+    final String display = item.displayTitle().trim();
+    final String initial =
+        display.isNotEmpty ? display[0].toUpperCase() : 'A';
     return Container(
-      color: colors.surface,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            const Color(0xFF1A1016),
+            colors.surface,
+          ],
+        ),
+      ),
       alignment: Alignment.center,
-      child: Icon(
-        Icons.broken_image_outlined,
-        color: colors.secondaryText,
-        size: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: const Color(0xFF910029).withValues(alpha: 0.22),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: const Color(0xFF910029).withValues(alpha: 0.65),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              initial,
+              style: GoogleFonts.montserrat(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          if (display.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              display,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.lato(
+                color: Colors.white70,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

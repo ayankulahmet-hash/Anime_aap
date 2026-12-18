@@ -2,13 +2,15 @@
 
 const fs = require('fs');
 const path = require('path');
-const { isJapaneseTmdbMedia } = require('./artwork');
+const { isJapaneseTmdbMedia, isValidAnimeMatch } = require('./artwork');
 
 const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
 const JIKAN_BASE = 'https://api.jikan.moe/v4';
 const ARM_BASE = 'https://arm.haglund.dev/api/v2';
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const BRIDGE_CACHE_PATH = path.join(__dirname, '..', 'data', 'id_bridge_cache.json');
+const BRIDGE_SCHEMA_VERSION = 2;
+const UNMATCHED_TTL_MS = 18 * 60 * 60 * 1000; // 18 hours TTL for unmatched entries
 
 const META_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const PAGE_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -49,13 +51,15 @@ function loadBridgeMap() {
   try {
     if (fs.existsSync(BRIDGE_CACHE_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(BRIDGE_CACHE_PATH, 'utf8'));
-      if (parsed && typeof parsed === 'object') {
+      if (parsed && typeof parsed === 'object' && parsed._schemaVersion === BRIDGE_SCHEMA_VERSION) {
         bridgeDiskMap = parsed;
         return bridgeDiskMap;
       }
+      // Auto-purge stale pre-v2 bridge cache on schemaVersion mismatch
+      console.log(`[ID Bridge] Upgrading cache schema -> v${BRIDGE_SCHEMA_VERSION} (clearing stale entries)`);
     }
   } catch (_) {}
-  bridgeDiskMap = {};
+  bridgeDiskMap = { _schemaVersion: BRIDGE_SCHEMA_VERSION };
   return bridgeDiskMap;
 }
 
@@ -700,12 +704,21 @@ async function resolveTmdbIdForAniListItem(alItem) {
   const alKey = alItem.anilistId ? `al:${alItem.anilistId}` : null;
   const malKey = alItem.idMal ? `mal:${alItem.idMal}` : null;
 
-  if (alKey && bridgeMap[alKey] !== undefined) {
-    return bridgeMap[alKey];
-  }
-  if (malKey && bridgeMap[malKey] !== undefined) {
-    return bridgeMap[malKey];
-  }
+  const readCachedEntry = (key) => {
+    if (!key || bridgeMap[key] === undefined) return undefined;
+    const hit = bridgeMap[key];
+    if (hit === null) return undefined; // Force re-check of legacy permanent null
+    if (hit && hit.unmatched) {
+      if (Date.now() < Number(hit.expiresAt || 0)) return null;
+      return undefined; // TTL expired -> retry
+    }
+    return hit;
+  };
+
+  const cachedAl = readCachedEntry(alKey);
+  if (cachedAl !== undefined) return cachedAl;
+  const cachedMal = readCachedEntry(malKey);
+  if (cachedMal !== undefined) return cachedMal;
 
   let resolvedTmdbId = null;
   let resolvedMediaType = fallbackMediaType;
@@ -746,8 +759,21 @@ async function resolveTmdbIdForAniListItem(alItem) {
     parseArmPayload(arm);
   }
 
-  // 3. Fallback: TMDB /search/tv or /search/movie strictly filtered to Japanese Animation
+  // Verify ARM-resolved TMDB ID against TMDB details using strict isValidAnimeMatch
   const tmdbKey = getTmdbKey();
+  if (resolvedTmdbId && tmdbKey) {
+    const verifyEndpoint = resolvedMediaType === 'movie' ? `/movie/${resolvedTmdbId}` : `/tv/${resolvedTmdbId}`;
+    const details = await fetchJson(
+      `${TMDB_BASE}${verifyEndpoint}?api_key=${encodeURIComponent(tmdbKey)}&language=en-US`,
+      { timeoutMs: 4500, retries: 1 },
+    );
+    if (!details || !isValidAnimeMatch(alItem, details, resolvedMediaType, { requireTitleMatch: false })) {
+      console.warn(`[ID Bridge] Rejected mismatched TMDB ${resolvedMediaType}/${resolvedTmdbId} for AniList #${alItem.anilistId}`);
+      resolvedTmdbId = null;
+    }
+  }
+
+  // 3. Fallback: TMDB /search/tv or /search/movie strictly filtered via isValidAnimeMatch
   if (!resolvedTmdbId && tmdbKey) {
     const endpoint = resolvedMediaType === 'movie' ? '/search/movie' : '/search/tv';
     const terms = Array.from(
@@ -771,7 +797,7 @@ async function resolveTmdbIdForAniListItem(alItem) {
         { timeoutMs: 5000, retries: 1 },
       );
       const matches = (Array.isArray(data?.results) ? data.results : []).filter(
-        (r) => isJapaneseTmdbMedia(r),
+        (r) => isValidAnimeMatch(alItem, r, resolvedMediaType, { requireTitleMatch: true }),
       );
       if (matches.length > 0) {
         matches.sort(
@@ -789,13 +815,18 @@ async function resolveTmdbIdForAniListItem(alItem) {
   const entry = resolvedTmdbId
     ? {
         tmdbId: resolvedTmdbId,
+        tmdbType: resolvedMediaType,
         mediaType: resolvedMediaType,
         tmdbSeasonNumber: resolvedSeasonNum,
       }
-    : null;
+    : {
+        tmdbId: null,
+        unmatched: true,
+        expiresAt: Date.now() + UNMATCHED_TTL_MS,
+      };
   if (alKey) saveBridgeEntry(alKey, entry);
   if (malKey) saveBridgeEntry(malKey, entry);
-  return entry;
+  return resolvedTmdbId ? entry : null;
 }
 
 /**

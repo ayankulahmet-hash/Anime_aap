@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
@@ -73,7 +74,29 @@ class NetworkPoster extends StatelessWidget {
           width: double.infinity,
           height: double.infinity,
           placeholder: (_, __) => const PosterShimmerPlaceholder(),
-          errorWidget: (_, __, ___) => _buildFallbackPlaceholder(context),
+          errorWidget: (_, __, ___) {
+            // Вебте CORS бұғаттаса (мысалы, s4.anilist.co) — /api/image-proxy арқылы 1 реттік резерв
+            if (kIsWeb && !effectiveUrl.contains('/api/image-proxy')) {
+              final String proxyFallback = ApiService.proxiedImageUrl(rawClean);
+              if (proxyFallback.isNotEmpty) {
+                return CachedNetworkImage(
+                  imageUrl: proxyFallback,
+                  fit: fit,
+                  alignment: alignment,
+                  memCacheWidth: resolvedCacheWidth,
+                  fadeInDuration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  filterQuality: FilterQuality.medium,
+                  width: double.infinity,
+                  height: double.infinity,
+                  placeholder: (_, __) => const PosterShimmerPlaceholder(),
+                  errorWidget: (_, __, ___) => _buildFallbackPlaceholder(context),
+                );
+              }
+            }
+            return _buildFallbackPlaceholder(context);
+          },
         );
       },
     );

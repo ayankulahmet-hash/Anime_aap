@@ -1581,8 +1581,10 @@ class ApiService {
       isTmdbImageUrl(url) || isFanartImageUrl(url) || isAnilistImageUrl(url);
 
   /// Вебте (`kIsWeb`) Fanart.tv PNG логотиптерін `/api/image-proxy` арқылы CORS-сыз береді.
+  /// Барлық `http://` сілтемелерін `https://`-ке нормализациялайды; `image.tmdb.org` пен
+  /// `s4.anilist.co` тікелей HTTPS арқылы ашылады.
   static String webSafeLogoUrl(String? rawUrl) {
-    final trimmed = (rawUrl ?? '').trim();
+    final trimmed = (rawUrl ?? '').trim().replaceFirst('http://', 'https://');
     if (!isCleanOfficialImageUrl(trimmed)) return '';
     if (!kIsWeb) return trimmed;
     if (trimmed.contains('/api/image-proxy') || trimmed.contains('/api/proxy')) {
@@ -1592,6 +1594,18 @@ class ApiService {
       return '$baseUrl/image-proxy?url=${Uri.encodeComponent(trimmed)}';
     }
     return trimmed;
+  }
+
+  /// Тек `errorWidget` ішінде 1 реттік CORS резерві ретінде `/api/image-proxy` сілтемесін қайтарады.
+  static String proxiedImageUrl(String? rawUrl) {
+    final trimmed = (rawUrl ?? '').trim().replaceFirst('http://', 'https://');
+    if (trimmed.isEmpty ||
+        trimmed.contains('/api/image-proxy') ||
+        trimmed.contains('/api/proxy')) {
+      return '';
+    }
+    if (!trimmed.startsWith('https://')) return '';
+    return '$baseUrl/image-proxy?url=${Uri.encodeComponent(trimmed)}';
   }
 
   static String webSafeImageUrl(String? rawUrl) => webSafeLogoUrl(rawUrl);

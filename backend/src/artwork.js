@@ -10,34 +10,126 @@ const FANART_TV_BASE = 'https://webservice.fanart.tv/v3/tv';
 const FANART_MOVIE_BASE = 'https://webservice.fanart.tv/v3/movies';
 const CACHE_SCHEMA_VERSION = 14;
 
+function _normalizeCleanTitle(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\b(season\s*\d+|part\s*\d+|cour\s*\d+|\d+(st|nd|rd|th)\s*season|final\s*season|the\s*final|movie\s*\d*)\b/gi, ' ')
+    .replace(/[^a-z0-9\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function _titleSimilarity(a, b) {
+  const ca = _normalizeCleanTitle(a);
+  const cb = _normalizeCleanTitle(b);
+  if (!ca || !cb) return 0;
+  if (ca === cb || ca.includes(cb) || cb.includes(ca)) return 1.0;
+  const ta = new Set(ca.split(' ').filter((t) => t.length >= 2));
+  const tb = new Set(cb.split(' ').filter((t) => t.length >= 2));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let shared = 0;
+  for (const t of ta) {
+    if (tb.has(t)) shared++;
+  }
+  return shared / Math.min(ta.size, tb.size);
+}
+
 /**
- * Strict Japanese Animation Guard for TMDB /tv/{id} or /movie/{id} responses:
- *   1) genres MUST contain 16 (Animation)
- *   2) origin_country MUST contain 'JP' OR original_language === 'ja'
- * Blocks 100% of foreign live-action movies/series (like "IN THE HOUSE").
+ * Strict Anime Validation Guard for ANY TMDB /tv/{id}, /movie/{id}, or /search result:
+ *   1) genres / genre_ids MUST include 16 (Animation)
+ *   2) Country/Language MUST match AniList countryOfOrigin (JP/ja default; CN/zh; KR/ko)
+ *   3) Format MUST match ('movie' for MOVIE, 'tv' for TV/TV_SHORT/OVA/ONA/SPECIAL)
+ *   4) Year check (first_air_date / release_date vs seasonYear)
+ *   5) Optional cleaned title similarity check (for TMDB search candidates)
  */
-function isJapaneseTmdbMedia(detailsData) {
-  if (!detailsData || typeof detailsData !== 'object') return false;
-  const genreIds = Array.isArray(detailsData.genres)
-    ? detailsData.genres.map((g) => Number(g?.id))
-    : Array.isArray(detailsData.genre_ids)
-      ? detailsData.genre_ids.map((id) => Number(id))
+function isValidAnimeMatch(anilistMedia, tmdbData, tmdbType = 'tv', { requireTitleMatch = false } = {}) {
+  if (!tmdbData || typeof tmdbData !== 'object') return false;
+
+  // 1. Animation genre (16) is mandatory
+  const genreIds = Array.isArray(tmdbData.genres)
+    ? tmdbData.genres.map((g) => Number(g?.id))
+    : Array.isArray(tmdbData.genre_ids)
+      ? tmdbData.genre_ids.map((id) => Number(id))
       : [];
   if (!genreIds.includes(16)) return false;
 
-  const origLang = String(detailsData.original_language || '').toLowerCase();
-  const originCountries = Array.isArray(detailsData.origin_country)
-    ? detailsData.origin_country.map((c) => String(c).toUpperCase())
+  // 2. Country / Language check aligned with AniList countryOfOrigin
+  const origin = String(anilistMedia?.countryOfOrigin || 'JP').toUpperCase();
+  const origLang = String(tmdbData.original_language || '').toLowerCase();
+  const originCountries = Array.isArray(tmdbData.origin_country)
+    ? tmdbData.origin_country.map((c) => String(c).toUpperCase())
     : [];
-  const prodCountries = Array.isArray(detailsData.production_countries)
-    ? detailsData.production_countries.map((c) => String(c?.iso_3166_1 || '').toUpperCase())
+  const prodCountries = Array.isArray(tmdbData.production_countries)
+    ? tmdbData.production_countries.map((c) => String(c?.iso_3166_1 || '').toUpperCase())
     : [];
+  const allCountries = new Set([...originCountries, ...prodCountries]);
 
-  return (
-    origLang === 'ja' ||
-    originCountries.includes('JP') ||
-    prodCountries.includes('JP')
-  );
+  if (origin === 'CN') {
+    if (!(origLang === 'zh' || allCountries.has('CN') || allCountries.has('TW') || allCountries.has('HK'))) {
+      return false;
+    }
+  } else if (origin === 'KR') {
+    if (!(origLang === 'ko' || allCountries.has('KR'))) {
+      return false;
+    }
+  } else {
+    if (!(origLang === 'ja' || allCountries.has('JP'))) {
+      return false;
+    }
+  }
+
+  // 3. Format check
+  const alFormat = String(anilistMedia?.format || '').toUpperCase();
+  if (alFormat === 'MOVIE' && tmdbType !== 'movie') return false;
+  if (alFormat && alFormat !== 'MOVIE' && tmdbType === 'movie') return false;
+
+  // 4. Year check
+  const alYear = Number(anilistMedia?.seasonYear || anilistMedia?.year || 0);
+  const rawDate = String(tmdbData.first_air_date || tmdbData.release_date || '').trim();
+  const tmdbYear = rawDate.length >= 4 ? Number(rawDate.slice(0, 4)) : 0;
+  if (alYear > 1950 && tmdbYear > 1950) {
+    if (tmdbType === 'movie') {
+      if (Math.abs(tmdbYear - alYear) > 2) return false;
+    } else {
+      // Multi-season TV series start year can be <= seasonYear (+2 tolerance)
+      if (tmdbYear > alYear + 2) return false;
+    }
+  }
+
+  // 5. Cleaned title similarity check (mandatory for search results)
+  if (requireTitleMatch && anilistMedia) {
+    const alTitles = [
+      anilistMedia.titleEnglish,
+      anilistMedia.titleRomaji,
+      anilistMedia.englishTitle,
+      anilistMedia.romajiTitle,
+      anilistMedia.title,
+    ].filter(Boolean);
+    const tmdbTitles = [
+      tmdbData.name,
+      tmdbData.title,
+      tmdbData.original_name,
+      tmdbData.original_title,
+    ].filter(Boolean);
+    if (alTitles.length > 0 && tmdbTitles.length > 0) {
+      let bestSim = 0;
+      for (const a of alTitles) {
+        for (const b of tmdbTitles) {
+          bestSim = Math.max(bestSim, _titleSimilarity(a, b));
+        }
+      }
+      if (bestSim < 0.35) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Legacy alias for backward compatibility.
+ */
+function isJapaneseTmdbMedia(detailsData) {
+  return isValidAnimeMatch({ countryOfOrigin: 'JP' }, detailsData, 'tv', { requireTitleMatch: false });
 }
 
 // Fast 0ms RAM caches keyed strictly by tmdbId + seasonNumber
@@ -842,6 +934,7 @@ async function resolveBatchAnimeArtwork({
 module.exports = {
   isValidTmdbId,
   isJapaneseTmdbMedia,
+  isValidAnimeMatch,
   isTmdbImageUrl,
   isFanartImageUrl,
   isOfficialTmdbOrFanartUrl,

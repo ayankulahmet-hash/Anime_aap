@@ -1,6 +1,20 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const https = require('https');
+
+// Optional external kk_overrides.json loaded once into RAM
+let EXTERNAL_KK_OVERRIDES = {};
+try {
+  const overridesPath = path.join(__dirname, '..', 'data', 'kk_overrides.json');
+  if (fs.existsSync(overridesPath)) {
+    const parsed = JSON.parse(fs.readFileSync(overridesPath, 'utf8'));
+    if (parsed && typeof parsed === 'object') {
+      EXTERNAL_KK_OVERRIDES = parsed;
+    }
+  }
+} catch (_) {}
 
 /**
  * UI Display-Only Localization Service (`ru` & `kk`).
@@ -22,6 +36,7 @@ const shikimoriTextRamCache = new Map(); // malId -> { value: { titleRu, descrip
  * Keys are normalized lowercase English / Romaji / Russian titles.
  */
 const KK_TITLE_OVERRIDES = {
+  ...EXTERNAL_KK_OVERRIDES,
   // Attack on Titan
   'attack on titan': 'Титандар шабуылы',
   'shingeki no kyojin': 'Титандар шабуылы',
@@ -309,6 +324,45 @@ async function translateText(text, { sourceLang = 'auto', targetLang = 'kk', isT
         const translated = String(json?.translatedText || '').trim();
         if (translated) {
           return setRamCache(translationRamCache, cacheKey, translated);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 1b. Lazy Groq Kazakh translation (RAM-cached only, short timeout, silent fallback)
+  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+  if (groqKey && tl === 'kk' && trimmedInput.length <= 600) {
+    try {
+      const model = String(process.env.AI_MODEL || 'qwen/qwen3.8-27b').trim();
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        signal: createTimeoutSignal(4500),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Translate the anime title or short synopsis naturally into Kazakh. Return ONLY the Kazakh translation without quotes, notes, or <think> tags.',
+            },
+            { role: 'user', content: trimmedInput },
+          ],
+          max_tokens: 260,
+          temperature: 0.2,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const rawOut = String(json?.choices?.[0]?.message?.content || '')
+          .replace(/<think>[\s\S]*?<\/think>/gi, '')
+          .replace(/<think>[\s\S]*$/gi, '')
+          .trim();
+        if (rawOut) {
+          return setRamCache(translationRamCache, cacheKey, rawOut);
         }
       }
     } catch (_) {}

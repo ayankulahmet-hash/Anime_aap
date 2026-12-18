@@ -2221,9 +2221,69 @@ app.delete('/api/bookmarks', requireAuth, async (req, res) => {
 // ---------------------------------------------------------------------------
 // 4. WATCH HISTORY (100% PER-USER SQL ISOLATION — STRICT BEARER JWT AUTH)
 // ---------------------------------------------------------------------------
+function isBrokenOrLocalPosterUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(s)) return true;
+  if (s.includes('/api/image-proxy')) return true;
+  return !/^https?:\/\//i.test(s);
+}
+
+async function enrichHistoryPosterUrls(items) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const needsEnrich = items.some((it) => isBrokenOrLocalPosterUrl(it.posterUrl));
+  if (!needsEnrich) {
+    return items.map((it) => ({
+      ...it,
+      posterUrl: String(it.posterUrl || '').trim().replace(/^http:\/\//i, 'https://'),
+    }));
+  }
+
+  let catalogIndex = new Map();
+  try {
+    const home = await getHomeCatalog({ forceRefresh: false, lang: 'en' }).catch(() => ({}));
+    const add = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const a of arr) {
+        if (!a || !a.id) continue;
+        const best = String(a.bannerUrl || a.backdropUrl || a.posterUrl || a.coverUrl || '')
+          .trim()
+          .replace(/^http:\/\//i, 'https://');
+        if (best && !isBrokenOrLocalPosterUrl(best)) {
+          catalogIndex.set(String(a.id), best);
+        }
+      }
+    };
+    add(home?.hero);
+    add(home?.popular);
+    add(home?.topRated);
+    add(home?.movies);
+    add(home?.spotlights);
+    if (Array.isArray(home?.rows)) {
+      for (const r of home.rows) add(r?.items);
+    }
+  } catch (_) {}
+
+  const enriched = [];
+  for (const it of items) {
+    let url = String(it.posterUrl || '').trim().replace(/^http:\/\//i, 'https://');
+    if (isBrokenOrLocalPosterUrl(url)) {
+      const fromCat = catalogIndex.get(String(it.animeId || ''));
+      if (fromCat) {
+        url = fromCat;
+      } else {
+        url = '';
+      }
+    }
+    enriched.push({ ...it, posterUrl: url });
+  }
+  return enriched;
+}
+
 app.get('/api/history', requireAuth, async (req, res) => {
   try {
-    const items = await getUserHistoryLibrarySql(req.authUser);
+    const rawItems = await getUserHistoryLibrarySql(req.authUser);
+    const items = await enrichHistoryPosterUrls(rawItems);
     return res.json({
       success: true,
       count: items.length,
