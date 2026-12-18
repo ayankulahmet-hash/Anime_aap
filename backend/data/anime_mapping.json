@@ -37,43 +37,6 @@
     "status": "auto",
     "updatedAt": "2026-11-26T13:26:43.506Z"
   },
-  "269": {
-    "anilistId": 269,
-    "mal": 269,
-    "tmdb": null,
-    "sources": {
-      "anilibria": {
-        "releaseId": 8452,
-        "releaseIds": [
-          8452
-        ],
-        "alias": "bleach",
-        "episodeOffset": 0
-      },
-      "animevost": {
-        "id": null,
-        "episodeOffset": 0
-      },
-      "allanime": {
-        "showId": null,
-        "episodeOffset": 0
-      },
-      "external": {
-        "subId": null,
-        "dubId": null,
-        "episodeOffset": 0
-      }
-    },
-    "meta": {
-      "englishTitle": "",
-      "romajiTitle": "",
-      "russianTitle": null,
-      "year": 2004,
-      "format": "TV"
-    },
-    "status": "auto",
-    "updatedAt": "2026-12-03T08:57:59.399Z"
-  },
   "431": {
     "anilistId": 431,
     "mal": 431,
@@ -122,9 +85,11 @@
     },
     "sources": {
       "anilibria": {
-        "releaseId": 10294,
-        "alias": "hunter-x-hunter",
-        "episodeOffset": 0
+        "releaseId": null,
+        "releaseIds": [],
+        "alias": null,
+        "episodeOffset": 0,
+        "anilibriaMatchVersion": 2
       },
       "animevost": {
         "id": 581,
@@ -160,12 +125,11 @@
     },
     "sources": {
       "anilibria": {
-        "releaseId": 439,
-        "alias": "shingeki-no-bahamut-genesis",
+        "releaseId": null,
+        "releaseIds": [],
+        "alias": null,
         "episodeOffset": 0,
-        "releaseIds": [
-          439
-        ]
+        "anilibriaMatchVersion": 2
       },
       "animevost": {
         "id": 58,
@@ -239,9 +203,11 @@
     },
     "sources": {
       "anilibria": {
-        "releaseId": 5620,
-        "alias": "violet-evergarden",
-        "episodeOffset": 0
+        "releaseId": null,
+        "releaseIds": [],
+        "alias": null,
+        "episodeOffset": 0,
+        "anilibriaMatchVersion": 2
       },
       "animevost": {
         "id": null,
@@ -266,47 +232,6 @@
     },
     "status": "auto",
     "updatedAt": "2026-11-29T17:42:25.307Z"
-  },
-  "101922": {
-    "anilistId": 101922,
-    "mal": 38000,
-    "tmdb": null,
-    "sources": {
-      "anilibria": {
-        "releaseId": 8325,
-        "releaseIds": [
-          8325,
-          9093,
-          9103,
-          9406,
-          9660
-        ],
-        "alias": "kimetsu-no-yaiba",
-        "episodeOffset": 0
-      },
-      "animevost": {
-        "id": null,
-        "episodeOffset": 0
-      },
-      "allanime": {
-        "showId": null,
-        "episodeOffset": 0
-      },
-      "external": {
-        "subId": null,
-        "dubId": null,
-        "episodeOffset": 0
-      }
-    },
-    "meta": {
-      "englishTitle": "",
-      "romajiTitle": "",
-      "russianTitle": null,
-      "year": 2019,
-      "format": "TV"
-    },
-    "status": "auto",
-    "updatedAt": "2026-12-03T08:58:01.197Z"
   },
   "104578": {
     "anilistId": 104578,
@@ -356,9 +281,11 @@
     },
     "sources": {
       "anilibria": {
-        "releaseId": 8789,
-        "alias": "jujutsu-kaisen",
-        "episodeOffset": 0
+        "releaseId": null,
+        "releaseIds": [],
+        "alias": null,
+        "episodeOffset": 0,
+        "anilibriaMatchVersion": 2
       },
       "animevost": {
         "id": 2497,
@@ -383,43 +310,6 @@
     },
     "status": "auto",
     "updatedAt": "2026-11-26T13:26:41.764Z"
-  },
-  "154587": {
-    "anilistId": 154587,
-    "mal": 52991,
-    "tmdb": null,
-    "sources": {
-      "anilibria": {
-        "releaseId": 9542,
-        "releaseIds": [
-          9542
-        ],
-        "alias": "sousou-no-frieren",
-        "episodeOffset": 0
-      },
-      "animevost": {
-        "id": null,
-        "episodeOffset": 0
-      },
-      "allanime": {
-        "showId": null,
-        "episodeOffset": 0
-      },
-      "external": {
-        "subId": null,
-        "dubId": null,
-        "episodeOffset": 0
-      }
-    },
-    "meta": {
-      "englishTitle": "Frieren: Beyond Journey's End",
-      "romajiTitle": "Sousou no Frieren",
-      "russianTitle": null,
-      "year": 2023,
-      "format": "TV"
-    },
-    "status": "auto",
-    "updatedAt": "2026-12-17T11:31:57.067Z"
   },
   "202851": {
     "anilistId": 202851,
@@ -465,9 +355,11 @@
     },
     "sources": {
       "anilibria": {
-        "releaseId": 10317,
-        "alias": "hotaru-no-yomeiri",
-        "episodeOffset": 0
+        "releaseId": null,
+        "releaseIds": [],
+        "alias": null,
+        "episodeOffset": 0,
+        "anilibriaMatchVersion": 2
       },
       "animevost": {
         "id": 4012,
@@ -492,5 +384,6 @@
     },
     "status": "auto",
     "updatedAt": "2026-11-26T13:51:32.438Z"
-  }
+  },
+  "_schemaVersion": 2
 }

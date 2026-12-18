@@ -1,6 +1,7 @@
 'use strict';
 
 const {
+  ANILIBRIA_MATCH_SCHEMA_VERSION,
   isValidAnilistId,
   resolvePlaybackMapping,
   evaluateStrictPlayback,
@@ -359,7 +360,10 @@ async function aggregateEpisodeDubs({
     (async () => {
       const hasMultiArcIds =
         Array.isArray(libSource.releaseIds) && libSource.releaseIds.length > 1;
-      if (!hasMultiArcIds && (libSource.releaseId || libSource.alias)) {
+      const isLibVerifiedOrCurrent =
+        mapping?.status === 'verified' ||
+        Number(libSource.anilibriaMatchVersion || 0) >= ANILIBRIA_MATCH_SCHEMA_VERSION;
+      if (isLibVerifiedOrCurrent && !hasMultiArcIds && (libSource.releaseId || libSource.alias)) {
         const mapped = await fetchMappedAniLibriaEpisode({
           releaseId: libSource.releaseId,
           alias: libSource.alias,
@@ -378,11 +382,12 @@ async function aggregateEpisodeDubs({
         year: resolvedYear,
         format: resolvedFormat,
         totalEpisodes: totalEpisodes || null,
-        mappedReleaseId: libSource.releaseId || null,
-        mappedReleaseIds: Array.isArray(libSource.releaseIds)
-          ? libSource.releaseIds
-          : null,
-        mappedAlias: libSource.alias || null,
+        mappedReleaseId: isLibVerifiedOrCurrent ? (libSource.releaseId || null) : null,
+        mappedReleaseIds:
+          isLibVerifiedOrCurrent && Array.isArray(libSource.releaseIds)
+            ? libSource.releaseIds
+            : null,
+        mappedAlias: isLibVerifiedOrCurrent ? (libSource.alias || null) : null,
         proxyBaseUrl,
       });
       if (!resolved || !resolved.url) return null;

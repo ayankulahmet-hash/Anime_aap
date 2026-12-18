@@ -45,22 +45,85 @@ function isReleaseBlocked(release) {
   return false;
 }
 
+// Stop-words excluded from significant token matching so titles like
+// "Shingeki no Kyojin" vs "Shingeki no Bahamut" NEVER false-match on "no".
+const TITLE_STOP_WORDS = new Set([
+  'no', 'wa', 'ga', 'ni', 'wo', 'to', 'de', 'ka', 'mo', 'yo', 'ne', 'na', 'ya',
+  'the', 'of', 'in', 'on', 'at', 'by', 'for', 'and', 'or', 'a', 'an', 'is', 'are',
+  'with', 'from', 'as', 'into', 's', 'tv', 'тв',
+  'в', 'во', 'на', 'и', 'с', 'со', 'к', 'ко', 'о', 'об', 'от', 'до', 'по', 'из',
+  'за', 'у', 'не', 'ни', 'но', 'а', 'да',
+]);
+
+// Spin-off / recap markers that MUST be rejected unless the target title itself asks for them.
+const SPINOFF_PATTERNS = [
+  /\bjunior\s+high\b/i,
+  /\bchuugakkou\b/i,
+  /\bchibi\b/i,
+  /\bshougekijou\b/i,
+  /\bshort\s+stor(?:y|ies)\b/i,
+  /\bmini\s*anime\b/i,
+  /\bpetit\b/i,
+  /\bspin[\s-]?off\b/i,
+  /\brecap\b/i,
+  /\bdigest\b/i,
+  /\bsummary\b/i,
+  /\bcompilation\b/i,
+  /средняя\s+школа/iu,
+  /короткие\s+истории/iu,
+  /мини[\s-]?аниме/iu,
+  /рекап/iu,
+  /дайджест/iu,
+  /пересказ/iu,
+  /спин[\s-]?офф/iu,
+  /\bчиби\b|\bтиби\b/iu,
+];
+
+function isSpinOffOrRecap(candidateTitles = [], targetTitles = []) {
+  const candJoined = (Array.isArray(candidateTitles) ? candidateTitles : [candidateTitles])
+    .map((t) => decodeHtmlEntities(t))
+    .join(' ');
+  const targetJoined = (Array.isArray(targetTitles) ? targetTitles : [targetTitles])
+    .map((t) => decodeHtmlEntities(t))
+    .join(' ');
+
+  for (const rx of SPINOFF_PATTERNS) {
+    if (rx.test(candJoined) && !rx.test(targetJoined)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Strict format compatibility filter:
- * - Excludes MOVIE / Фильм / OVA / Special when AniList format is TV / TV_SHORT.
+ * Strict format & spin-off compatibility filter:
+ * - Excludes MOVIE / Фильм / OVA / OAD / Special / Recap / Spin-offs when AniList format is TV / TV_SHORT.
  * - Excludes TV releases when AniList format is MOVIE.
  */
-function isFormatCompatible(targetFormat, releaseTypeValue, candidateTitles = []) {
+function isFormatCompatible(
+  targetFormat,
+  releaseTypeValue,
+  candidateTitles = [],
+  targetTitles = [],
+) {
   const tf = String(targetFormat || '').trim().toUpperCase();
   const rt = String(releaseTypeValue || '').trim().toUpperCase();
-  const joinedTitles = candidateTitles.map((t) => decodeHtmlEntities(t)).join(' ');
+  const joinedTitles = (Array.isArray(candidateTitles) ? candidateTitles : [candidateTitles])
+    .map((t) => decodeHtmlEntities(t))
+    .join(' ');
+
+  if (isSpinOffOrRecap(candidateTitles, targetTitles)) {
+    return false;
+  }
 
   if (!tf) return true;
 
   const titleLooksMovie =
     /\b(?:movie|film)\b|\(\s*фильм\s*\)|\bфильм\b/iu.test(joinedTitles);
   const titleLooksSpecialOrOva =
-    /\b(?:ova|oad|special)\b|\(\s*спэшл\s*\)|\bспэшл\b/iu.test(joinedTitles);
+    /\b(?:ova|oad|special|recap)\b|\(\s*спэшл\s*\)|\bспэшл\b|\bова\b|\bрекап\b/iu.test(
+      joinedTitles,
+    );
 
   const targetIsMovie = tf === 'MOVIE';
   const releaseIsMovie =
@@ -77,9 +140,10 @@ function isFormatCompatible(targetFormat, releaseTypeValue, candidateTitles = []
     rt.includes('OVA') ||
     rt.includes('SPECIAL') ||
     rt.includes('OAD') ||
+    rt.includes('RECAP') ||
     titleLooksSpecialOrOva;
 
-  if ((tf === 'TV' || tf === 'TV_SHORT') && releaseIsOvaOrSpecial) {
+  if ((tf === 'TV' || tf === 'TV_SHORT' || tf === 'ONA') && releaseIsOvaOrSpecial) {
     return false;
   }
 
@@ -139,9 +203,82 @@ function hasExplicitPartOrRangeMarker(titles) {
   );
 }
 
+function hasFinalSeasonMarker(titles) {
+  const joined = (Array.isArray(titles) ? titles : [titles])
+    .map((t) => decodeHtmlEntities(t))
+    .join(' ');
+  return /\b(?:the\s+final\s+season|final\s+season|the\s+final|финальный\s+сезон|финал)\b/iu.test(
+    joined,
+  );
+}
+
+function extractSignificantTokens(raw) {
+  const cleaned = normalizeTitle(
+    String(raw || '')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\(\s*(?:tv|тв|\d{4})\s*\)/giu, ' '),
+  );
+  if (!cleaned) return [];
+  return cleaned
+    .split(' ')
+    .filter((w) => w.length >= 2 && !TITLE_STOP_WORDS.has(w));
+}
+
+function computeStrictTokenMatch(aRaw, bRaw) {
+  const na = normalizeTitle(aRaw);
+  const nb = normalizeTitle(bRaw);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1.0;
+
+  const aTokens = extractSignificantTokens(aRaw);
+  const bTokens = extractSignificantTokens(bRaw);
+  if (aTokens.length === 0 || bTokens.length === 0) return 0;
+
+  const aSet = new Set(aTokens);
+  const bSet = new Set(bTokens);
+  let overlap = 0;
+  for (const w of aSet) {
+    if (bSet.has(w)) overlap += 1;
+  }
+  if (overlap === 0) return 0;
+
+  // Guard against 1-word partial collisions on 2-word titles
+  // (e.g. "Shingeki no Kyojin" vs "Shingeki no Bahamut", "Black Clover" vs "Black Bullet")
+  const minSize = Math.min(aSet.size, bSet.size);
+  if (minSize === 1 && aSet.size !== bSet.size) {
+    return 0;
+  }
+  if (minSize === 2 && overlap < 2) {
+    return 0;
+  }
+
+  const precision = overlap / bSet.size;
+  const recall = overlap / aSet.size;
+  if (precision < 0.72 || recall < 0.72) return 0;
+
+  return (2 * precision * recall) / (precision + recall);
+}
+
+function bestStrictTitleSimilarity(candidateTitles, targetTitles) {
+  let best = 0;
+  for (const t of targetTitles) {
+    if (!t) continue;
+    for (const c of candidateTitles) {
+      if (!c) continue;
+      const s = computeStrictTokenMatch(t, c);
+      if (s > best) best = s;
+      if (best === 1.0) return 1.0;
+    }
+  }
+  return best;
+}
+
 /**
- * Scores a candidate AniLibria release without rejecting or penalizing mismatched episode counts.
- * (AniList may list 170 episodes while AniLibria splits into 51-episode arcs.)
+ * Strictly scores a candidate AniLibria release.
+ * - Rejects partial/weak title matches (never matches "Shingeki no Bahamut" for "Shingeki no Kyojin").
+ * - Enforces strict season & Final Season matching.
+ * - Enforces +/- 1 year tolerance (relaxed only for multi-part long-running arcs).
+ * - Does NOT reject valid releases for episode-count differences (e.g. 51-ep arcs for 170-ep show).
  */
 function scoreAniLibriaCandidate({
   candidateTitles,
@@ -150,49 +287,80 @@ function scoreAniLibriaCandidate({
   candidateYear,
   targetYear,
   targetSeason,
+  targetEpisodes = null,
 }) {
-  const fullSim = scoreTitleSimilarity(candidateTitles, targetTitles);
+  const fullStrictSim = bestStrictTitleSimilarity(candidateTitles, targetTitles);
   const strippedCandTitles = candidateTitles
     .map((t) => stripSeasonSuffix(t))
     .filter((t) => t.length >= 2);
-  const baseSim = scoreTitleSimilarity(
+  const baseStrictSim = bestStrictTitleSimilarity(
     [...candidateTitles, ...strippedCandTitles],
     baseTargetTitles,
   );
 
-  // Require reasonable title match on either full titles or base franchise title
-  const sim = Math.max(fullSim, baseSim * 0.94);
-  if (sim < 0.60) return 0;
+  // Must pass strict token similarity (>= 0.78 on full title or >= 0.85 on stripped base)
+  const sim = Math.max(fullStrictSim, baseStrictSim >= 0.85 ? baseStrictSim * 0.96 : 0);
+  if (sim < 0.78) return 0;
 
-  let score = sim;
-
-  // Exact full-title boost (distinguishes "Kimetsu no Yaiba: Yuukaku-hen" from season 1!)
-  if (fullSim >= 0.92) {
-    score += 0.25;
-  } else if (fullSim >= 0.80) {
-    score += 0.12;
+  // Strict Final Season guard
+  const targetIsFinal = hasFinalSeasonMarker(targetTitles);
+  const candIsFinal = hasFinalSeasonMarker(candidateTitles);
+  if (targetIsFinal !== candIsFinal) {
+    return 0;
   }
 
-  // Year matching
-  if (targetYear && candidateYear > 1900) {
-    const diff = Math.abs(targetYear - candidateYear);
-    if (diff === 0) score += 0.24;
-    else if (diff === 1) score += 0.12;
-    else if (diff >= 4) score -= 0.28;
-  }
-
-  // Season matching
+  // Strict Season number guard
   const candSeason = Math.max(
     ...candidateTitles.map((t) => extractSeasonNumber(t)),
     1,
   );
-  if (candSeason === targetSeason) {
-    score += 0.14;
-  } else if (targetSeason > 1 || candSeason > 1) {
-    score -= 0.22;
+  if (candSeason !== targetSeason) {
+    // Only allow if both are Final Season and year matches closely
+    if (!(targetIsFinal && candIsFinal)) {
+      return 0;
+    }
   }
 
-  // Note: intentionally NO episode-count mismatch rejection/penalty!
+  // Strict Part number guard (when target explicitly specifies a Part, e.g. Part 2)
+  const targetPart = extractPartOrArcNumber(targetTitles);
+  const candPart = extractPartOrArcNumber(candidateTitles);
+  if (targetPart > 0 && candPart > 0 && targetPart !== candPart && !hasExplicitPartOrRangeMarker(candidateTitles)) {
+    return 0;
+  }
+
+  // Strict Year guard (+/- 1 year for normal seasons/movies; multi-part arcs allowed forward range)
+  const isLongMultiPart =
+    hasExplicitPartOrRangeMarker(candidateTitles) ||
+    Boolean(targetEpisodes && targetEpisodes >= 40);
+  if (targetYear && candidateYear > 1900) {
+    const diff = Math.abs(targetYear - candidateYear);
+    if (isLongMultiPart) {
+      if (candidateYear < targetYear - 1 || candidateYear > targetYear + 6) {
+        return 0;
+      }
+    } else if (diff > 1) {
+      return 0;
+    }
+  }
+
+  let score = sim;
+
+  if (fullStrictSim >= 0.95) {
+    score += 0.25;
+  } else if (fullStrictSim >= 0.85) {
+    score += 0.12;
+  }
+
+  if (targetYear && candidateYear > 1900) {
+    const diff = Math.abs(targetYear - candidateYear);
+    if (diff === 0) score += 0.20;
+    else if (diff === 1) score += 0.10;
+  }
+
+  if (candSeason === targetSeason) {
+    score += 0.10;
+  }
+
   return score;
 }
 
@@ -353,26 +521,14 @@ async function collectArcReleases({
     1,
   );
 
-  // Check if we need to look for sibling arcs/parts:
+  // Only look for sibling arcs/parts when:
   // 1) Requested episode exceeds primary release's episodes, OR
   // 2) AniList totalEpisodes is larger than primary release's episode count (e.g. 170 vs 51), OR
-  // 3) Primary release or ANY candidate explicitly indicates split parts/arcs ([1-51], [52-102], Part 1 / Part 2)
-  const anyCandidateHasRangeOrPart = allCandidates.some((c) => {
-    const cTitles = collectV1CandidateTitles(c.item);
-    return (
-      hasExplicitPartOrRangeMarker(cTitles) &&
-      scoreTitleSimilarity(
-        [...cTitles, ...cTitles.map((t) => stripSeasonSuffix(t))],
-        baseTargetTitles,
-      ) >= 0.72
-    );
-  });
-
+  // 3) Primary release ITSELF explicitly indicates split parts/arcs ([1-51], Part 1)
   const needsArcMerge =
     requestedEpisode > primaryMaxOrd ||
     (targetEpisodes && targetEpisodes > primaryEpCount + 4) ||
-    hasExplicitPartOrRangeMarker(primaryTitles) ||
-    anyCandidateHasRangeOrPart;
+    hasExplicitPartOrRangeMarker(primaryTitles);
 
   if (!needsArcMerge) {
     return [primaryRelease];
@@ -395,17 +551,17 @@ async function collectArcReleases({
 
     const typeVal = item?.type?.value || item?.type?.description || item?.type || '';
     const itemTitles = collectV1CandidateTitles(item);
-    if (!isFormatCompatible(tf, typeVal, itemTitles)) return;
+    if (!isFormatCompatible(tf, typeVal, itemTitles, baseTargetTitles)) return;
 
-    // Must match the same base series name
+    // Must strictly match the exact same base series name (never attach unrelated series or spin-offs)
     const strippedItemTitles = itemTitles
       .map((t) => stripSeasonSuffix(t))
       .filter((t) => t.length >= 2);
-    const baseSim = scoreTitleSimilarity(
+    const baseSim = bestStrictTitleSimilarity(
       [...itemTitles, ...strippedItemTitles],
       baseTargetTitles,
     );
-    if (baseSim < 0.72) return;
+    if (baseSim < 0.85) return;
 
     const itemYear = Number(item.year || 0);
     const itemSeason = Math.max(
@@ -413,14 +569,19 @@ async function collectArcReleases({
       1,
     );
 
-    // If it's a long-running series (targetEpisodes >= 30) or explicitly marked as a Part/Arc/Range,
-    // allow sibling parts from the same series across adjacent years
-    const isLongSeries = Boolean(targetEpisodes && targetEpisodes >= 30);
+    // Never attach a different season unless it's an explicitly numbered range/part of a long series
+    const isLongSeries = Boolean(targetEpisodes && targetEpisodes >= 40);
     const hasPartMarker = hasExplicitPartOrRangeMarker(itemTitles);
-    if (!isLongSeries && !hasPartMarker && itemSeason !== primarySeason) {
+    if (!isLongSeries && !hasPartMarker) {
       return;
     }
-    if (targetYear && itemYear > 1900 && itemYear < targetYear - 1) {
+    if (itemSeason !== primarySeason && !(isLongSeries && hasPartMarker)) {
+      return;
+    }
+    if (hasFinalSeasonMarker(itemTitles) !== hasFinalSeasonMarker(primaryTitles)) {
+      return;
+    }
+    if (targetYear && itemYear > 1900 && (itemYear < targetYear - 1 || itemYear > targetYear + 6)) {
       return;
     }
 
@@ -658,7 +819,7 @@ async function searchAndFetchAniLibriaV3({
   for (const item of candidates) {
     const typeVal = item?.type?.string || item?.type?.code || '';
     const candTitles = collectV3CandidateTitles(item);
-    if (!isFormatCompatible(targetFormat, typeVal, candTitles)) continue;
+    if (!isFormatCompatible(targetFormat, typeVal, candTitles, allQueries)) continue;
 
     const candYear = Number(item?.season?.year || 0);
     const score = scoreAniLibriaCandidate({
@@ -670,7 +831,7 @@ async function searchAndFetchAniLibriaV3({
       targetSeason,
     });
 
-    if (score > bestScore && score >= 0.70) {
+    if (score > bestScore && score >= 0.85) {
       bestScore = score;
       best = item;
     }
@@ -786,9 +947,34 @@ async function resolveAniLibriaStream({
     const fetchedDirect = await Promise.all(
       directRefs.slice(0, 12).map((ref) => fetchV1ReleaseDetails(ref)),
     );
+    const rawTargetTitles = [english, romaji, russian, title]
+      .map((t) => decodeHtmlEntities(t).trim())
+      .filter((t) => t.length >= 2);
+    const rawBaseTargets = Array.from(
+      new Set([
+        ...rawTargetTitles,
+        ...rawTargetTitles.map((t) => stripSeasonSuffix(t)).filter((t) => t.length >= 2),
+      ]),
+    );
     const validReleases = fetchedDirect
       .map((d) => d?.release)
-      .filter((r) => r && Array.isArray(r.episodes) && r.episodes.length > 0);
+      .filter((r) => {
+        if (!r || !Array.isArray(r.episodes) || r.episodes.length === 0) return false;
+        if (rawTargetTitles.length === 0) return true;
+        const typeVal = r?.type?.value || r?.type?.description || r?.type || '';
+        const candTitles = collectV1CandidateTitles(r);
+        if (!isFormatCompatible(format, typeVal, candTitles, rawTargetTitles)) return false;
+        const s = scoreAniLibriaCandidate({
+          candidateTitles: candTitles,
+          targetTitles: rawTargetTitles,
+          baseTargetTitles: rawBaseTargets,
+          candidateYear: Number(r.year || 0),
+          targetYear,
+          targetSeason,
+          targetEpisodes,
+        });
+        return s >= 0.80;
+      });
     if (validReleases.length > 0) {
       const mergedMap = mergeArcEpisodes(validReleases);
       const directHit = buildTrackFromMergedMap(mergedMap, epNum, proxyBaseUrl);
@@ -853,7 +1039,7 @@ async function resolveAniLibriaStream({
 
         const typeVal = item?.type?.value || item?.type?.description || item?.type || '';
         const candTitles = collectV1CandidateTitles(item);
-        if (!isFormatCompatible(format, typeVal, candTitles)) continue;
+        if (!isFormatCompatible(format, typeVal, candTitles, allTargetTitles)) continue;
 
         const candYear = Number(item?.year || 0);
         const score = scoreAniLibriaCandidate({
@@ -863,9 +1049,10 @@ async function resolveAniLibriaStream({
           candidateYear: candYear,
           targetYear,
           targetSeason,
+          targetEpisodes,
         });
 
-        if (score > bestScore && score >= 0.70) {
+        if (score > bestScore && score >= 0.85) {
           bestScore = score;
           bestCandidate = { item, base };
         }
@@ -940,4 +1127,10 @@ module.exports = {
   resolveAniLibriaStream,
   mergeArcEpisodes,
   clearAniLibriaCaches,
+  isFormatCompatible,
+  isSpinOffOrRecap,
+  scoreAniLibriaCandidate,
+  bestStrictTitleSimilarity,
+  hasFinalSeasonMarker,
+  hasExplicitPartOrRangeMarker,
 };

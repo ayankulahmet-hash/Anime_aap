@@ -5,7 +5,15 @@ const path = require('path');
 
 const { searchAnimeVostRelease } = require('./animevost');
 const { findAllAnimeShow } = require('./allanime');
-const { resolveRussianTitle } = require('./sources/helpers');
+const {
+  resolveRussianTitle,
+  stripSeasonSuffix,
+  extractSeasonNumber,
+} = require('./sources/helpers');
+const {
+  isFormatCompatible: isLibriaFormatCompatible,
+  scoreAniLibriaCandidate,
+} = require('./sources/anilibria');
 const { fetchShowMeta } = require('./artwork');
 const {
   fetchAniListMediaById,
@@ -13,6 +21,7 @@ const {
 } = require('./anilist_meta_service');
 
 const MAPPING_FILE_PATH = path.join(__dirname, '..', 'data', 'anime_mapping.json');
+const ANILIBRIA_MATCH_SCHEMA_VERSION = 2;
 const PLAYBACK_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes RAM cache
 const NEGATIVE_TTL_MS = 15 * 60 * 1000; // Max 15 minutes in RAM (never persisted to disk as "none")
 
@@ -53,7 +62,12 @@ function loadDiskMappings() {
       const raw = fs.readFileSync(MAPPING_FILE_PATH, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const fileSchemaVersion = Number(parsed._schemaVersion || parsed.anilibriaMatchVersion || 0);
+        if (fileSchemaVersion < ANILIBRIA_MATCH_SCHEMA_VERSION) {
+          hadStale = true;
+        }
         for (const [key, entry] of Object.entries(parsed)) {
+          if (key === '_schemaVersion' || key === 'anilibriaMatchVersion') continue;
           if (!isValidAnilistId(key) || !entry || typeof entry !== 'object') {
             hadStale = true;
             continue;
@@ -62,7 +76,31 @@ function loadDiskMappings() {
             hadStale = true;
             continue;
           }
-          const src = entry.sources || {};
+          const src = entry.sources && typeof entry.sources === 'object' ? { ...entry.sources } : {};
+          const lib = src.anilibria;
+          if (lib && typeof lib === 'object') {
+            const hasLibData = Boolean(
+              lib.releaseId ||
+                (Array.isArray(lib.releaseIds) && lib.releaseIds.length > 0) ||
+                lib.alias,
+            );
+            const libVer = Number(lib.anilibriaMatchVersion || 0);
+            if (
+              hasLibData &&
+              entry.status !== 'verified' &&
+              libVer < ANILIBRIA_MATCH_SCHEMA_VERSION
+            ) {
+              // Invalidate stale / unverified AniLibria guesses from older matcher versions
+              src.anilibria = {
+                releaseId: null,
+                releaseIds: [],
+                alias: null,
+                episodeOffset: 0,
+                anilibriaMatchVersion: ANILIBRIA_MATCH_SCHEMA_VERSION,
+              };
+              hadStale = true;
+            }
+          }
           const hasValidSource = Boolean(
             src.anilibria?.releaseId ||
               (Array.isArray(src.anilibria?.releaseIds) &&
@@ -75,7 +113,7 @@ function loadDiskMappings() {
             hadStale = true;
             continue;
           }
-          cleaned[key] = entry;
+          cleaned[key] = { ...entry, sources: src };
         }
       }
     }
@@ -89,7 +127,11 @@ function loadDiskMappings() {
 }
 
 function schedulePersistDiskMappings() {
-  const snapshot = JSON.stringify(diskMappingStore || {}, null, 2);
+  const payload = {
+    _schemaVersion: ANILIBRIA_MATCH_SCHEMA_VERSION,
+    ...(diskMappingStore || {}),
+  };
+  const snapshot = JSON.stringify(payload, null, 2);
   diskWriteQueue = diskWriteQueue
     .then(async () => {
       await fs.promises.mkdir(path.dirname(MAPPING_FILE_PATH), { recursive: true });
@@ -340,23 +382,38 @@ async function discoverAniLibriaRelease({
   if (allCandidates.length === 0) return null;
 
   const parsedYear = Number(year || 0) > 1900 ? Number(year) : null;
+  const targetSeason = extractSeasonNumber(englishTitle || romajiTitle || russianTitle || title);
+  const baseTargetTitles = Array.from(
+    new Set(
+      [
+        stripSeasonSuffix(englishTitle),
+        stripSeasonSuffix(romajiTitle),
+        stripSeasonSuffix(russianTitle),
+        stripSeasonSuffix(title),
+        englishTitle,
+        romajiTitle,
+        russianTitle,
+      ]
+        .map((t) => String(t || '').trim())
+        .filter((t) => t.length >= 2),
+    ),
+  );
   const matchedArcs = [];
   let best = null;
   let bestScore = 0;
 
   for (const item of allCandidates) {
-    if (!isFormatCompatible(format, item.type)) continue;
+    if (!isLibriaFormatCompatible(format, item.type, item.titles, orderedQueries)) continue;
 
-    const sim = scoreStrictTitleSimilarity(item.titles, orderedQueries);
-    if (sim < 0.72) continue;
-
-    // Allow multi-year arcs starting at or after target year (do NOT reject arcs across adjacent years!)
-    if (parsedYear && item.year && item.year < parsedYear - 1) {
-      continue;
-    }
-
-    let totalScore = sim;
-    if (parsedYear && item.year && parsedYear === item.year) totalScore += 0.12;
+    const totalScore = scoreAniLibriaCandidate({
+      candidateTitles: item.titles,
+      targetTitles: orderedQueries,
+      baseTargetTitles,
+      candidateYear: item.year || 0,
+      targetYear: parsedYear,
+      targetSeason,
+    });
+    if (totalScore < 0.85) continue;
 
     const joinedTitles = item.titles.join(' ').toLowerCase();
     const rangeMatch = joinedTitles.match(/[\[(]\s*(\d+)\s*[-–—]\s*\d+\s*[\])]/);
@@ -394,6 +451,7 @@ async function discoverAniLibriaRelease({
     alias: primary.alias ? String(primary.alias) : null,
     episodeOffset: 0,
     year: primary.year ? Number(primary.year) : null,
+    anilibriaMatchVersion: ANILIBRIA_MATCH_SCHEMA_VERSION,
   };
 }
 
@@ -565,6 +623,7 @@ async function resolvePlaybackMapping({
               : [],
           alias: libriaHit?.alias ?? null,
           episodeOffset: 0,
+          anilibriaMatchVersion: ANILIBRIA_MATCH_SCHEMA_VERSION,
         },
         animevost: {
           id: vostHit?.id ?? null,
@@ -647,6 +706,12 @@ function getSavedAniLibriaMapping(anilistId) {
   if (!entry || entry.status === 'none') return null;
   const lib = entry.sources?.anilibria;
   if (!lib || typeof lib !== 'object') return null;
+  if (
+    entry.status !== 'verified' &&
+    Number(lib.anilibriaMatchVersion || 0) < ANILIBRIA_MATCH_SCHEMA_VERSION
+  ) {
+    return null;
+  }
   const releaseIds = Array.isArray(lib.releaseIds)
     ? lib.releaseIds.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
     : [];
@@ -688,6 +753,7 @@ function persistAniLibriaReleaseIds(
         releaseIds: cleanIds,
         alias: alias || prevLib.alias || null,
         episodeOffset: Number(prevLib.episodeOffset || 0),
+        anilibriaMatchVersion: ANILIBRIA_MATCH_SCHEMA_VERSION,
       },
       animevost: existing?.sources?.animevost || { id: null, episodeOffset: 0 },
       allanime: existing?.sources?.allanime || { showId: null, episodeOffset: 0 },
@@ -724,6 +790,7 @@ function clearNoneEntriesFromDisk() {
 
 module.exports = {
   MAPPING_FILE_PATH,
+  ANILIBRIA_MATCH_SCHEMA_VERSION,
   isValidAnilistId,
   resolvePlaybackMapping,
   evaluateStrictPlayback,
