@@ -23,10 +23,18 @@ try {
  * - Shikimori API is used strictly for Russian text fallback (NEVER images!).
  */
 
-const TRANSLATION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-const TRANSLATION_MAX_ENTRIES = 500;
-const REQUEST_TIMEOUT_MS = 3000;
+const TRANSLATION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours RAM cache
+const TRANSLATION_MAX_ENTRIES = 1500;
+const REQUEST_TIMEOUT_MS = 3500;
+const GROQ_TRANSLATE_TIMEOUT_MS = 6500;
 const MAX_CONCURRENCY = 3;
+
+const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_FALLBACK_MODELS = [
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+];
 
 const translationRamCache = new Map(); // cacheKey -> { value, expiresAt }
 const shikimoriTextRamCache = new Map(); // malId -> { value: { titleRu, descriptionRu }, expiresAt }
@@ -271,11 +279,67 @@ async function fetchShikimoriRussianText(malId) {
   }
 }
 
+function getGroqModelChain() {
+  const configured = String(process.env.AI_MODEL || '').trim();
+  const list = [];
+  if (configured) list.push(configured);
+  for (const m of GROQ_FALLBACK_MODELS) {
+    if (!list.includes(m)) list.push(m);
+  }
+  return list;
+}
+
+function stripGroqThinkTags(raw) {
+  return String(raw || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+}
+
+async function callGroqChatForTranslation({ systemPrompt, userPrompt, maxTokens = 400 }) {
+  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+  if (!groqKey) return '';
+
+  const models = getGroqModelChain();
+  for (const model of models) {
+    try {
+      const res = await fetch(GROQ_CHAT_URL, {
+        method: 'POST',
+        signal: createTimeoutSignal(GROQ_TRANSLATE_TIMEOUT_MS),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          max_tokens: maxTokens,
+          temperature: 0.15,
+        }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      const out = stripGroqThinkTags(json?.choices?.[0]?.message?.content || '');
+      if (out) return out;
+    } catch (_) {
+      // Fall through to next model or fallback adapter
+    }
+  }
+  return '';
+}
+
 /**
  * Translates a single text string to `targetLang` (`kk` or `ru`).
- * Prefers `TRANSLATE_API_URL` (LibreTranslate) if set in `.env`, otherwise uses
- * Google Translate public endpoint with 3s timeout.
- * Falls back safely to the original text on any error or rate-limit.
+ * Priority for `kk`:
+ *   1) Curated dictionary (`kk_overrides.json` / `KK_TITLE_OVERRIDES`)
+ *   2) Groq API (when `GROQ_API_KEY` is configured; silent fallback on error/limit)
+ *   3) Optional LibreTranslate (`TRANSLATE_API_URL`) -> Google Translate gtx -> MyMemory
+ * Never caches empty or failed translations; caches valid hits in RAM Map for 24h.
  */
 async function translateText(text, { sourceLang = 'auto', targetLang = 'kk', isTitle = false } = {}) {
   const clean = String(text || '').trim();
@@ -303,9 +367,23 @@ async function translateText(text, { sourceLang = 'auto', targetLang = 'kk', isT
   if (cached !== undefined) return cached;
 
   const trimmedInput = clean.length > 1800 ? `${clean.slice(0, 1800)}...` : clean;
-  const customApiUrl = String(process.env.TRANSLATE_API_URL || '').trim();
 
-  // 1. Optional self-hosted LibreTranslate via .env TRANSLATE_API_URL
+  // 1. Groq natural Kazakh translation (primary dynamic engine for kk)
+  if (tl === 'kk' && String(process.env.GROQ_API_KEY || '').trim() && trimmedInput.length <= 1400) {
+    const rawOut = await callGroqChatForTranslation({
+      systemPrompt: isTitle
+        ? 'You are a professional anime localizer. Translate the anime title, season title, or episode title naturally into Kazakh (Cyrillic). Return ONLY the Kazakh translation without quotes, notes, or explanations.'
+        : 'You are a professional anime localizer. Translate the anime synopsis naturally and fluently into Kazakh (Cyrillic). Preserve character names. Return ONLY the Kazakh translation without quotes, notes, or explanations.',
+      userPrompt: trimmedInput,
+      maxTokens: isTitle ? 120 : 520,
+    });
+    if (rawOut && rawOut.length >= 2) {
+      return setRamCache(translationRamCache, cacheKey, rawOut);
+    }
+  }
+
+  // 2. Optional self-hosted LibreTranslate via .env TRANSLATE_API_URL
+  const customApiUrl = String(process.env.TRANSLATE_API_URL || '').trim();
   if (customApiUrl) {
     try {
       const res = await fetch(customApiUrl, {
@@ -324,45 +402,6 @@ async function translateText(text, { sourceLang = 'auto', targetLang = 'kk', isT
         const translated = String(json?.translatedText || '').trim();
         if (translated) {
           return setRamCache(translationRamCache, cacheKey, translated);
-        }
-      }
-    } catch (_) {}
-  }
-
-  // 1b. Lazy Groq Kazakh translation (RAM-cached only, short timeout, silent fallback)
-  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
-  if (groqKey && tl === 'kk' && trimmedInput.length <= 600) {
-    try {
-      const model = String(process.env.AI_MODEL || 'qwen/qwen3.8-27b').trim();
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        signal: createTimeoutSignal(4500),
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${groqKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            {
-              role: 'system',
-              content:
-                'Translate the anime title or short synopsis naturally into Kazakh. Return ONLY the Kazakh translation without quotes, notes, or <think> tags.',
-            },
-            { role: 'user', content: trimmedInput },
-          ],
-          max_tokens: 260,
-          temperature: 0.2,
-        }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const rawOut = String(json?.choices?.[0]?.message?.content || '')
-          .replace(/<think>[\s\S]*?<\/think>/gi, '')
-          .replace(/<think>[\s\S]*$/gi, '')
-          .trim();
-        if (rawOut) {
-          return setRamCache(translationRamCache, cacheKey, rawOut);
         }
       }
     } catch (_) {}
@@ -485,7 +524,8 @@ function getCachedKkDisplay(text, { sourceLang = 'auto', isTitle = false } = {})
 }
 
 /**
- * Batch display translation with concurrency <= 3 and max 25 items per call.
+ * Batch display translation with Groq single-call JSON batching (for `kk`),
+ * 24h RAM cache, and automatic fallback to per-item adapter (Google gtx / MyMemory).
  */
 async function translateDisplayBatch({ targetLang = 'kk', items = [] } = {}) {
   const tl = String(targetLang || 'kk').trim().toLowerCase();
@@ -495,36 +535,104 @@ async function translateDisplayBatch({ targetLang = 'kk', items = [] } = {}) {
     return results;
   }
 
-  const queue = [];
+  const uncachedQueue = [];
   for (const item of safeItems) {
     const key = String(item?.key || '').trim();
     const text = String(item?.text || '').trim();
-    const sourceLang = String(item?.sourceLang || 'auto').trim().toLowerCase();
-    const isTitle = Boolean(item?.isTitle) || key.endsWith(':title');
+    const rawSl = String(item?.sourceLang || 'auto').trim().toLowerCase();
+    const sl = rawSl && rawSl !== 'auto' ? rawSl : hasCyrillic(text) ? 'ru' : 'en';
+    const isTitle =
+      Boolean(item?.isTitle) ||
+      key.endsWith(':title') ||
+      key.includes(':ep:') ||
+      key.includes(':season:');
     if (!key || !text) continue;
 
-    if (tl === 'kk' && isTitle) {
+    if (tl === 'kk' && (isTitle || text.length <= 120)) {
       const override = lookupKkTitleOverride(text);
       if (override) {
         results[key] = override;
         continue;
       }
     }
-    queue.push({ key, text, sourceLang, isTitle });
+
+    const cacheKey = `${sl}:${tl}:${text.slice(0, 600)}`;
+    const cached = getRamCache(translationRamCache, cacheKey);
+    if (cached !== undefined) {
+      results[key] = cached;
+      continue;
+    }
+
+    uncachedQueue.push({ key, text, sourceLang: sl, isTitle, cacheKey });
   }
 
+  if (uncachedQueue.length === 0) return results;
+
+  // 1. Fast Groq JSON batch for Kazakh (1 request for up to 15 short items)
+  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+  const remaining = [];
+  if (tl === 'kk' && groqKey && uncachedQueue.length >= 2) {
+    const batchable = [];
+    for (const job of uncachedQueue) {
+      if (job.text.length <= 500 && batchable.length < 15) {
+        batchable.push(job);
+      } else {
+        remaining.push(job);
+      }
+    }
+
+    if (batchable.length >= 2) {
+      const payloadObj = {};
+      for (const job of batchable) {
+        payloadObj[job.key] = job.text;
+      }
+      const rawJson = await callGroqChatForTranslation({
+        systemPrompt:
+          'You are a professional anime localizer. Translate every value in the input JSON object naturally into Kazakh (Cyrillic). Keep the exact same JSON keys. Return ONLY valid JSON object without markdown fences or notes.',
+        userPrompt: JSON.stringify(payloadObj),
+        maxTokens: 1200,
+      });
+      let parsed = null;
+      if (rawJson) {
+        try {
+          const match = rawJson.match(/\{[\s\S]*\}/);
+          if (match) parsed = JSON.parse(match[0]);
+        } catch (_) {
+          parsed = null;
+        }
+      }
+      for (const job of batchable) {
+        const val = parsed && typeof parsed[job.key] === 'string' ? parsed[job.key].trim() : '';
+        if (val && val.length >= 2) {
+          setRamCache(translationRamCache, job.cacheKey, val);
+          results[job.key] = val;
+        } else {
+          remaining.push(job);
+        }
+      }
+    } else {
+      remaining.push(...batchable);
+    }
+  } else {
+    remaining.push(...uncachedQueue);
+  }
+
+  // 2. Per-item translation with concurrency <= 3 for any remaining items
   let cursor = 0;
   const workers = Array.from(
-    { length: Math.min(MAX_CONCURRENCY, queue.length) },
+    { length: Math.min(MAX_CONCURRENCY, remaining.length) },
     async () => {
-      while (cursor < queue.length) {
+      while (cursor < remaining.length) {
         const idx = cursor++;
-        const job = queue[idx];
-        results[job.key] = await translateText(job.text, {
+        const job = remaining[idx];
+        const translated = await translateText(job.text, {
           sourceLang: job.sourceLang,
           targetLang: tl,
           isTitle: job.isTitle,
         });
+        if (translated) {
+          results[job.key] = translated;
+        }
       }
     },
   );

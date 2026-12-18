@@ -22,6 +22,7 @@ const {
   lookupKkTitleOverride,
   fetchShikimoriRussianText,
   translateText,
+  translateDisplayBatch,
   getCachedKkDisplay,
 } = require('./translator');
 
@@ -1046,6 +1047,78 @@ async function resolveDetailLocalization({
   };
 }
 
+async function localizeDetailExtrasForKk({
+  lang = 'kk',
+  animeId = '',
+  epStillItems = [],
+  franchiseItems = [],
+  seasons = [],
+}) {
+  if (String(lang || '').trim().toLowerCase() !== 'kk') {
+    return { epStillItems, franchiseItems, seasons };
+  }
+
+  const genericEpRegex = /^(?:episode\s*\d+|серия\s*\d+|\d+[\s-]*(?:серия|бөлім)|1-серия\s*•\s*толық\s*фильм)$/iu;
+  const genericSeasonRegex = /^(?:season\s*\d+|сезон\s*\d+|\d+[\s-]*(?:сезон|маусым))$/iu;
+
+  const batchItems = [];
+  const epIndex = new Map();
+  const frIndex = new Map();
+  const sIndex = new Map();
+
+  for (let i = 0; i < epStillItems.length && batchItems.length < 20; i += 1) {
+    const t = String(epStillItems[i]?.title || '').trim();
+    if (!t || genericEpRegex.test(t)) continue;
+    const key = `al:${animeId}:ep:${i}`;
+    batchItems.push({ key, text: t, isTitle: true });
+    epIndex.set(i, key);
+  }
+
+  for (let i = 0; i < franchiseItems.length && batchItems.length < 24; i += 1) {
+    const t = String(franchiseItems[i]?.title || '').trim();
+    if (!t || genericSeasonRegex.test(t)) continue;
+    const key = `al:${animeId}:fr:${i}`;
+    batchItems.push({ key, text: t, isTitle: true });
+    frIndex.set(i, key);
+  }
+
+  for (let i = 0; i < seasons.length && batchItems.length < 25; i += 1) {
+    const t = String(seasons[i]?.name || seasons[i]?.title || '').trim();
+    if (!t || genericSeasonRegex.test(t)) continue;
+    const key = `al:${animeId}:season:${i}`;
+    batchItems.push({ key, text: t, isTitle: true });
+    sIndex.set(i, key);
+  }
+
+  if (batchItems.length === 0) {
+    return { epStillItems, franchiseItems, seasons };
+  }
+
+  const translated = await translateDisplayBatch({ targetLang: 'kk', items: batchItems }).catch(
+    () => ({}),
+  );
+
+  const nextEps = epStillItems.map((ep, idx) => {
+    const k = epIndex.get(idx);
+    const val = k ? String(translated[k] || '').trim() : '';
+    return val ? { ...ep, title: val, titleKk: val } : ep;
+  });
+
+  const nextFr = franchiseItems.map((fr, idx) => {
+    const k = frIndex.get(idx);
+    const val = k ? String(translated[k] || '').trim() : '';
+    return val ? { ...fr, titleKk: val, displayTitle: val } : fr;
+  });
+
+  const nextSeasons = seasons.map((s, idx) => {
+    const k = sIndex.get(idx);
+    const val = k ? String(translated[k] || '').trim() : '';
+    return val ? { ...s, titleKk: val, nameKk: val } : s;
+  });
+
+  return { epStillItems: nextEps, franchiseItems: nextFr, seasons: nextSeasons };
+}
+
 async function getHomeCatalog({ forceRefresh = false, lang = 'kk' } = {}) {
   const applyLang = (payload) => ({
     ...payload,
@@ -1699,15 +1772,27 @@ async function getAnimeCatalogDetail({
         const activeFranchiseEntry = franchiseItems.find(
           (f) => f.anilistId === alMedia.anilistId,
         );
-        const loc = await resolveDetailLocalization({
-          lang,
-          englishTitle: alMedia.titleEnglish || displayTitle,
-          romajiTitle: alMedia.titleRomaji || displayTitle,
-          tmdbTitleRu: artwork.titleRu || '',
-          tmdbOverviewRu: artwork.overviewRu || artwork.seasonOverview || '',
-          englishSynopsis: alMedia.description || artwork.overviewEn || displayTitle,
-          malId: alMedia.idMal || null,
-        });
+        const [loc, extras] = await Promise.all([
+          resolveDetailLocalization({
+            lang,
+            englishTitle: alMedia.titleEnglish || displayTitle,
+            romajiTitle: alMedia.titleRomaji || displayTitle,
+            tmdbTitleRu: artwork.titleRu || '',
+            tmdbOverviewRu: artwork.overviewRu || artwork.seasonOverview || '',
+            englishSynopsis: alMedia.description || artwork.overviewEn || displayTitle,
+            malId: alMedia.idMal || null,
+          }),
+          localizeDetailExtrasForKk({
+            lang,
+            animeId: String(alMedia.anilistId),
+            epStillItems,
+            franchiseItems,
+            seasons: artwork.seasons || [],
+          }),
+        ]);
+        epStillItems = extras.epStillItems;
+        const localizedFranchiseItems = extras.franchiseItems;
+        const localizedSeasons = extras.seasons;
 
         return {
           id: String(alMedia.anilistId),
@@ -1752,8 +1837,8 @@ async function getAnimeCatalogDetail({
           // Franchise (TV Seasons + Related Movies)
           seasonNumber: activeFranchiseEntry?.seasonNumber || targetSeason,
           seasonName: activeFranchiseEntry?.title || displayTitle,
-          franchiseItems,
-          seasons: artwork.seasons || [],
+          franchiseItems: localizedFranchiseItems,
+          seasons: localizedSeasons,
           studio: 'AniList',
         };
       }

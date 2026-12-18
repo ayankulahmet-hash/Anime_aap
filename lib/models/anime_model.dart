@@ -176,6 +176,7 @@ class FranchiseItem {
   final String label; // '1-маусым' | 'Фильм'
   final String badge;
   final String title;
+  final String? titleKk;
   final String englishTitle;
   final String romajiTitle;
   final String year;
@@ -194,6 +195,7 @@ class FranchiseItem {
     required this.label,
     required this.badge,
     required this.title,
+    this.titleKk,
     this.englishTitle = '',
     this.romajiTitle = '',
     this.year = '',
@@ -208,6 +210,26 @@ class FranchiseItem {
       type.toUpperCase() == 'MOVIE' || format.toUpperCase() == 'MOVIE';
 
   bool get isSideStory => type.toUpperCase() == 'SIDE_STORY';
+
+  String displayTitle([String? langCode]) {
+    final String lang =
+        (langCode ?? localeNotifier.currentLanguage).trim().toLowerCase();
+    if (lang == 'kk') {
+      final kk = (titleKk ?? '').trim();
+      if (kk.isNotEmpty) return kk;
+      final cached = RussianTitleCache.getDisplay('kk', 'anime:$anilistId:title');
+      if (cached != null && cached.isNotEmpty) return cached;
+      final src = englishTitle.trim().isNotEmpty ? englishTitle.trim() : title.trim();
+      if (src.isNotEmpty) {
+        RussianTitleCache.queueLazyTranslateItem(
+          targetLang: 'kk',
+          key: 'anime:$anilistId:title',
+          text: src,
+        );
+      }
+    }
+    return title.trim().isNotEmpty ? title.trim() : englishTitle.trim();
+  }
 
   AnimeModel toAnimeModel({List<String> fallbackGenres = const []}) {
     final String bestTitle = englishTitle.trim().isNotEmpty
@@ -257,6 +279,9 @@ class FranchiseItem {
           .toString()
           .trim(),
       title: title.isNotEmpty ? title : 'Anime #$alId',
+      titleKk: (raw['titleKk'] ?? '').toString().trim().isNotEmpty
+          ? (raw['titleKk'] ?? '').toString().trim()
+          : null,
       englishTitle: (raw['englishTitle'] ?? title).toString().trim(),
       romajiTitle: (raw['romajiTitle'] ?? title).toString().trim(),
       year: (raw['year'] ?? '').toString().trim(),
@@ -444,12 +469,22 @@ class AnimeModel {
     final int? numericId = int.tryParse(id);
 
     if (lang == 'kk') {
-      return _nonCjk(titleKk) ??
-          _nonCjk(RussianTitleCache.getDisplay('kk', 'anime:$id:title')) ??
-          _nonCjk(titleRu) ??
+      final String? kkDirect = _nonCjk(titleKk) ??
+          _nonCjk(RussianTitleCache.getDisplay('kk', 'anime:$id:title'));
+      if (kkDirect != null) return kkDirect;
+
+      final String? ruFallback = _nonCjk(titleRu) ??
           _nonCjk(RussianTitleCache.getDisplay('ru', 'anime:$id:title')) ??
-          (numericId != null ? _nonCjk(RussianTitleCache.get(numericId)) : null) ??
-          fallback;
+          (numericId != null ? _nonCjk(RussianTitleCache.get(numericId)) : null);
+      final String sourceForKk = ruFallback ?? fallback;
+      if (id.trim().isNotEmpty && sourceForKk.trim().isNotEmpty) {
+        RussianTitleCache.queueLazyTranslateItem(
+          targetLang: 'kk',
+          key: 'anime:$id:title',
+          text: sourceForKk,
+        );
+      }
+      return ruFallback ?? fallback;
     }
     if (lang == 'ru') {
       return _nonCjk(titleRu) ??
@@ -465,11 +500,21 @@ class AnimeModel {
     final String lang =
         (langCode ?? localeNotifier.currentLanguage).trim().toLowerCase();
     if (lang == 'kk') {
-      return _nonEmpty(descriptionKk) ??
-          _nonEmpty(RussianTitleCache.getDisplay('kk', 'anime:$id:desc')) ??
-          _nonEmpty(descriptionRu) ??
+      final String? kkDesc = _nonEmpty(descriptionKk) ??
+          _nonEmpty(RussianTitleCache.getDisplay('kk', 'anime:$id:desc'));
+      if (kkDesc != null) return kkDesc;
+
+      final String ruOrEn = _nonEmpty(descriptionRu) ??
           _nonEmpty(RussianTitleCache.getDisplay('ru', 'anime:$id:desc')) ??
           synopsis;
+      if (id.trim().isNotEmpty && ruOrEn.trim().length >= 8) {
+        RussianTitleCache.queueLazyTranslateItem(
+          targetLang: 'kk',
+          key: 'anime:$id:desc',
+          text: ruOrEn,
+        );
+      }
+      return ruOrEn;
     }
     if (lang == 'ru') {
       return _nonEmpty(descriptionRu) ??
